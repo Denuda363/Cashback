@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   UserCheck,
   Bell,
+  AlertCircle,
 } from 'lucide-react';
 import { ActiveTab, AppRole, AppTheme, NavPosition } from '../types/cashback';
 import { PWAInstallButton } from './PWAInstallPrompt';
@@ -42,6 +43,8 @@ interface SmartNavigationProps {
   onSwitchToPetugas: () => void;
   pendingCancelCount?: number;
   onOpenCancelApprovals?: () => void;
+  unreadNotificationsCount?: number;
+  onOpenNotifications?: () => void;
   children: React.ReactNode;
 }
 
@@ -285,6 +288,8 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
   onSwitchToPetugas,
   pendingCancelCount = 0,
   onOpenCancelApprovals,
+  unreadNotificationsCount = 0,
+  onOpenNotifications,
   children,
 }) => {
   // Mobile drawer state (for sidebar mode on mobile)
@@ -348,6 +353,37 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
 
   const activeNavItem = navItems.find((n) => n.id === activeTab) || navItems[0];
 
+  const renderNotificationBellButton = (size: 'mobile' | 'desktop') => {
+    if (!onOpenNotifications) return null;
+    const hasUnread = unreadNotificationsCount > 0;
+    return (
+      <button
+        type="button"
+        onClick={onOpenNotifications}
+        title={
+          hasUnread
+            ? `${unreadNotificationsCount} notifikasi transaksi belum dibaca`
+            : 'Lihat semua notifikasi transaksi'
+        }
+        aria-label="Notifikasi Transaksi"
+        className={`relative flex items-center justify-center border rounded-xl active:scale-95 transition-all shrink-0 ${
+          size === 'mobile' ? 'w-10 h-10' : 'w-9 h-9'
+        } ${
+          hasUnread
+            ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100 shadow-xs'
+            : 'bg-slate-50 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 border-slate-200/80'
+        }`}
+      >
+        <Bell className="w-4 h-4" />
+        {hasUnread && (
+          <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-mono font-bold flex items-center justify-center ring-2 ring-white shadow-xs tabular-nums">
+            {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+          </span>
+        )}
+      </button>
+    );
+  };
+
   const rootBgClass = 'bg-transparent';
 
   /* -------------------------------------------------------------
@@ -400,7 +436,7 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                   title={`${pendingCancelCount} pengajuan pembatalan menunggu ACC Admin`}
                   className="h-10 px-2.5 flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-300 rounded-xl active:scale-95 transition-all"
                 >
-                  <Bell className="w-3.5 h-3.5 text-amber-600" />
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
                   <span className="font-mono">{pendingCancelCount}</span>
                 </button>
               )}
@@ -447,6 +483,8 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                   <Info className="w-4 h-4 text-emerald-600" />
                 </button>
               )}
+
+              {renderNotificationBellButton('mobile')}
             </div>
           </div>
 
@@ -671,7 +709,7 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                     }`}
                   >
                     <span className="flex items-center gap-1.5">
-                      <Bell className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
                       {!showCollapsed && <span>ACC Batal</span>}
                     </span>
                     <span className="px-1.5 py-0.2 rounded-full bg-amber-600 text-white text-[10px] font-mono">
@@ -768,6 +806,37 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
 
         {/* Main Content Area */}
         <div className="flex-1 flex flex-col min-w-0 overflow-y-auto pb-20 md:pb-0 print:pb-0">
+          {/* Desktop Top-Right Utility Bar for Sidebar Mode */}
+          <div className="hidden md:flex sticky top-0 z-30 items-center justify-between gap-4 px-6 lg:px-8 py-2 bg-white/85 backdrop-blur-md border-b border-slate-200/75 print:hidden">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-slate-500">{activeNavItem?.icon}</span>
+              <span className="text-xs font-bold text-slate-800 truncate">
+                {activeNavItem?.label}
+              </span>
+              {activeNavItem?.description && (
+                <span className="hidden lg:inline text-[11px] text-slate-400 truncate">
+                  &middot; {activeNavItem.description}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {appRole === 'admin' && pendingCancelCount > 0 && onOpenCancelApprovals && (
+                <button
+                  type="button"
+                  onClick={onOpenCancelApprovals}
+                  title={`${pendingCancelCount} pengajuan pembatalan menunggu ACC Admin`}
+                  className="h-9 px-2.5 flex items-center gap-1.5 text-xs font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-xl transition-colors"
+                >
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-700" />
+                  <span>ACC Batal ({pendingCancelCount})</span>
+                </button>
+              )}
+
+              {renderNotificationBellButton('desktop')}
+            </div>
+          </div>
+
           {children}
         </div>
 
@@ -908,9 +977,10 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                   <button
                     type="button"
                     onClick={onOpenCancelApprovals}
+                    title={`${pendingCancelCount} pengajuan pembatalan menunggu ACC Admin`}
                     className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg transition-colors"
                   >
-                    <Bell className="w-3.5 h-3.5 text-amber-700" />
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-700" />
                     <span>{pendingCancelCount}</span>
                   </button>
                 )}
@@ -959,6 +1029,8 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                     <Info className="w-4 h-4 text-emerald-600" />
                   </button>
                 )}
+
+                {renderNotificationBellButton('desktop')}
               </div>
 
             </div>
@@ -1037,9 +1109,10 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
               <button
                 type="button"
                 onClick={onOpenCancelApprovals}
+                title={`${pendingCancelCount} pengajuan pembatalan menunggu ACC Admin`}
                 className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg transition-colors"
               >
-                <Bell className="w-3.5 h-3.5 text-amber-700" />
+                <AlertCircle className="w-3.5 h-3.5 text-amber-700" />
                 <span>{pendingCancelCount}</span>
               </button>
             )}
@@ -1086,6 +1159,7 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                 <span className="hidden sm:inline">Tentang</span>
               </button>
             )}
+            {renderNotificationBellButton('desktop')}
           </div>
         </div>
 

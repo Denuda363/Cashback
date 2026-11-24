@@ -172,3 +172,31 @@ export interface DisbursementCancelRequest {
   adminNote?: string;
   executedAt?: string;
 }
+
+export type TransactionNotificationType =
+  | 'invoice_created'
+  | 'invoice_updated'
+  | 'invoice_deleted'
+  | 'invoice_imported'
+  | 'status_updated'
+  | 'disbursement_completed'
+  | 'disbursement_reverted'
+  | 'cancel_requested'
+  | 'cancel_approved'
+  | 'cancel_rejected';
+
+export interface TransactionNotification {
+  id: string;
+  type: TransactionNotificationType;
+  title: string;
+  message: string;
+  customerName?: string;
+  invoiceNumber?: string;
+  amount?: number;
+  actor?: string;
+  targetTab?: ActiveTab;
+  createdAt: string;
+}
+
+export type DeviceNotificationPermissionStatus = 'granted' | 'denied' | 'default' | 'unsupported';
+

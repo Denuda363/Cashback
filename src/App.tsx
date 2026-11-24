@@ -33,11 +33,23 @@ import {
   getTodayLocalYmd,
   exportBackupJSON,
   wipeAllLocalData,
+  loadStoredNotifications,
+  saveStoredNotifications,
+  loadReadNotificationIds,
+  saveReadNotificationIds,
+  loadDeviceNotifEnabled,
+  saveDeviceNotifEnabled,
   AppBackupData
 } from './utils/storage';
+import {
+  getDeviceNotificationPermission,
+  requestDeviceNotificationPermission,
+  sendDeviceSystemNotification,
+  sendTestDeviceNotification,
+} from './utils/notifications';
 import { exportCashbackToExcel, exportTandaTerimaFormat } from './utils/excelExport';
 import { calculateCashback, formatRupiah, getBenefitLabel } from './utils/cashbackCalculator';
-import { ActiveTab, AppRole, AppTheme, ClaimStatus, ClockStyle, DisbursementCancelRequest, Invoice, CashbackSettings, CustomerMaster, CustomerSummary, NavPosition, CustomerBenefitType } from './types/cashback';
+import { ActiveTab, AppRole, AppTheme, ClaimStatus, ClockStyle, DeviceNotificationPermissionStatus, DisbursementCancelRequest, Invoice, CashbackSettings, CustomerMaster, CustomerSummary, NavPosition, CustomerBenefitType, TransactionNotification, TransactionNotificationType } from './types/cashback';
 import { SmartNavigation } from './components/SmartNavigation';
 import { DashboardAnalytics } from './components/DashboardAnalytics';
 import { Top10Leaderboard } from './components/Top10Leaderboard';
@@ -60,6 +72,7 @@ import { DisbursementModal, CustomerDisbursementData } from './components/Disbur
 import { CashbackDisbursementRecords } from './components/CashbackDisbursementRecords';
 import { AdminPinModal } from './components/AdminPinModal';
 import { AdminCancelApprovalModal } from './components/CancelRequestModal';
+import { NotificationCenterModal } from './components/NotificationCenterModal';
 import { CheckCircle2, FileSpreadsheet, Upload, BookOpen, Info, Lock } from 'lucide-react';
 import {
   testFirestoreConnection,
@@ -69,12 +82,16 @@ import {
   subscribeFirestoreCustomers,
   subscribeFirestoreSettings,
   subscribeFirestoreCancelRequests,
+  subscribeFirestoreNotifications,
   saveInvoiceToFirestore,
   deleteInvoiceFromFirestore,
   saveCustomerToFirestore,
   deleteCustomerFromFirestore,
   saveSettingsToFirestore,
   saveCancelRequestToFirestore,
+  saveNotificationToFirestore,
+  deleteNotificationFromFirestore,
+  deleteAllNotificationsFromFirestore,
   batchUpdateInvoicesInFirestore,
   batchUpdateCustomersInFirestore,
   deleteAllDataFromFirestore,
@@ -98,8 +115,36 @@ export default function App() {
     () => loadStoredAppRole() === 'admin' && loadStoredIsSuperUser()
   );
   const [cancelRequests, setCancelRequests] = useState<DisbursementCancelRequest[]>(() => loadStoredCancelRequests());
+  const [notifications, setNotifications] = useState<TransactionNotification[]>(() => loadStoredNotifications());
+  const [readNotificationIds, setReadNotificationIds] = useState<string[]>(() => loadReadNotificationIds());
+  const [deviceNotifEnabled, setDeviceNotifEnabled] = useState<boolean>(() => loadDeviceNotifEnabled());
+  const [devicePermission, setDevicePermission] = useState<DeviceNotificationPermissionStatus>(() =>
+    getDeviceNotificationPermission()
+  );
+  const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
   const [isAdminPinModalOpen, setIsAdminPinModalOpen] = useState(false);
   const [isCancelApprovalsModalOpen, setIsCancelApprovalsModalOpen] = useState(false);
+
+  const initialNotifsLoadedRef = useRef<boolean>(false);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set(loadStoredNotifications().map((n) => n.id)));
+  const locallyDispatchedNotifIdsRef = useRef<Set<string>>(new Set());
+  const deviceNotifEnabledRef = useRef<boolean>(deviceNotifEnabled);
+
+  useEffect(() => {
+    deviceNotifEnabledRef.current = deviceNotifEnabled;
+  }, [deviceNotifEnabled]);
+
+  useEffect(() => {
+    const syncPermission = () => {
+      setDevicePermission(getDeviceNotificationPermission());
+    };
+    window.addEventListener('focus', syncPermission);
+    document.addEventListener('visibilitychange', syncPermission);
+    return () => {
+      window.removeEventListener('focus', syncPermission);
+      document.removeEventListener('visibilitychange', syncPermission);
+    };
+  }, []);
 
   const effectiveIsSuperUser = appRole === 'admin' && isSuperUser;
   const isPetugasReadOnly = appRole !== 'admin';
@@ -129,6 +174,7 @@ export default function App() {
     let unsubCustomers = () => {};
     let unsubSettings = () => {};
     let unsubCancelRequests = () => {};
+    let unsubNotifications = () => {};
     let invoicesSnapReady = false;
     let customersSnapReady = false;
 
@@ -181,6 +227,34 @@ export default function App() {
           setCancelRequests(liveRequests);
           saveStoredCancelRequests(liveRequests);
         });
+
+        unsubNotifications = subscribeFirestoreNotifications((liveNotifs) => {
+          setNotifications(liveNotifs);
+          saveStoredNotifications(liveNotifs);
+
+          if (!initialNotifsLoadedRef.current) {
+            for (const n of liveNotifs) {
+              seenNotifIdsRef.current.add(n.id);
+            }
+            initialNotifsLoadedRef.current = true;
+            return;
+          }
+
+          const nowMs = Date.now();
+          for (const n of liveNotifs) {
+            const isNewRemote =
+              !seenNotifIdsRef.current.has(n.id) &&
+              !locallyDispatchedNotifIdsRef.current.has(n.id);
+            seenNotifIdsRef.current.add(n.id);
+
+            if (isNewRemote && deviceNotifEnabledRef.current) {
+              const createdMs = new Date(n.createdAt).getTime();
+              if (!Number.isNaN(createdMs) && nowMs - createdMs <= 5 * 60 * 1000) {
+                void sendDeviceSystemNotification(n);
+              }
+            }
+          }
+        });
       } else {
         setIsReadyForAutoReconcile(true);
       }
@@ -191,6 +265,7 @@ export default function App() {
       unsubCustomers();
       unsubSettings();
       unsubCancelRequests();
+      unsubNotifications();
     };
   }, []);
 
@@ -350,6 +425,128 @@ export default function App() {
     [cancelRequests]
   );
 
+  const unreadNotificationsCount = useMemo(() => {
+    const readSet = new Set(readNotificationIds);
+    return notifications.reduce((count, n) => count + (readSet.has(n.id) ? 0 : 1), 0);
+  }, [notifications, readNotificationIds]);
+
+  const pushTransactionNotification = (payload: {
+    type: TransactionNotificationType;
+    title: string;
+    message: string;
+    customerName?: string;
+    invoiceNumber?: string;
+    amount?: number;
+    actor?: string;
+    targetTab?: ActiveTab;
+  }) => {
+    const newNotif: TransactionNotification = {
+      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      type: payload.type,
+      title: payload.title,
+      message: payload.message,
+      customerName: payload.customerName,
+      invoiceNumber: payload.invoiceNumber,
+      amount: typeof payload.amount === 'number' ? Math.round(payload.amount) : undefined,
+      actor: payload.actor,
+      targetTab: payload.targetTab || 'invoices',
+      createdAt: new Date().toISOString(),
+    };
+
+    locallyDispatchedNotifIdsRef.current.add(newNotif.id);
+    seenNotifIdsRef.current.add(newNotif.id);
+
+    setNotifications((prev) => {
+      const next = [newNotif, ...prev.filter((item) => item.id !== newNotif.id)].slice(0, 200);
+      saveStoredNotifications(next);
+      return next;
+    });
+
+    saveNotificationToFirestore(newNotif).catch((err) =>
+      console.warn('Firestore notification save:', err)
+    );
+
+    if (deviceNotifEnabledRef.current) {
+      void sendDeviceSystemNotification(newNotif);
+    }
+  };
+
+  const handleEnableDeviceNotifications = async () => {
+    const perm = await requestDeviceNotificationPermission();
+    setDevicePermission(perm);
+    if (perm === 'granted') {
+      setDeviceNotifEnabled(true);
+      saveDeviceNotifEnabled(true);
+      await sendTestDeviceNotification();
+      showToast('Notifikasi sistem perangkat diaktifkan!');
+    } else if (perm === 'denied') {
+      showToast('Izin notifikasi diblokir oleh browser. Silakan izinkan dari pengaturan situs browser.');
+    }
+  };
+
+  const handleToggleDeviceNotifEnabled = (enabled: boolean) => {
+    setDeviceNotifEnabled(enabled);
+    saveDeviceNotifEnabled(enabled);
+    showToast(
+      enabled
+        ? 'Notifikasi sistem perangkat diaktifkan kembali.'
+        : 'Notifikasi sistem perangkat dijeda sementara.'
+    );
+  };
+
+  const handleMarkNotificationAsRead = (id: string) => {
+    setReadNotificationIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      saveReadNotificationIds(next);
+      return next;
+    });
+  };
+
+  const handleMarkAllNotificationsAsRead = () => {
+    const allIds = notifications.map((n) => n.id);
+    const merged = Array.from(new Set([...readNotificationIds, ...allIds]));
+    setReadNotificationIds(merged);
+    saveReadNotificationIds(merged);
+  };
+
+  const handleDeleteNotification = async (id: string) => {
+    setNotifications((prev) => {
+      const next = prev.filter((n) => n.id !== id);
+      saveStoredNotifications(next);
+      return next;
+    });
+    await deleteNotificationFromFirestore(id).catch((err) =>
+      console.warn('Firestore notification delete:', err)
+    );
+  };
+
+  const handleClearAllNotifications = async () => {
+    setNotifications([]);
+    setReadNotificationIds([]);
+    saveStoredNotifications([]);
+    saveReadNotificationIds([]);
+    await deleteAllNotificationsFromFirestore().catch((err) =>
+      console.warn('Firestore clear notifications:', err)
+    );
+    showToast('Semua riwayat notifikasi transaksi dibersihkan.');
+  };
+
+  const handleNavigateFromNotification = (notif: TransactionNotification) => {
+    setIsNotificationModalOpen(false);
+    const dest = notif.targetTab || 'dashboard';
+    if (dest === 'invoices' && notif.customerName) {
+      setCustomerFilterForInvoices(notif.customerName);
+    } else if (dest === 'invoices') {
+      setCustomerFilterForInvoices('');
+    }
+    if (dest === 'settings') {
+      if (appRole === 'admin') setIsSettingsModalOpen(true);
+      return;
+    }
+    setActiveTab(dest);
+  };
+
   // Role Switch Handlers
   const handleUnlockAdmin = (level: 'admin' | 'superuser') => {
     const nextSuper = level === 'superuser';
@@ -461,6 +658,19 @@ export default function App() {
         )
       );
     }
+
+    const totalCashbackImported = importedInvoices.reduce(
+      (sum, inv) => sum + (Number(inv.cashbackAmount) || 0),
+      0
+    );
+    pushTransactionNotification({
+      type: 'invoice_imported',
+      title: `Impor ${importedInvoices.length} Faktur Excel`,
+      message: `${importedInvoices.length} transaksi faktur berhasil diimpor dengan total cashback ${formatRupiah(totalCashbackImported)}.`,
+      amount: totalCashbackImported,
+      actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+      targetTab: 'invoices',
+    });
 
     showToast(
       `Berhasil mengimpor ${importedInvoices.length} faktur dari Excel ke Firebase Cloud & lokal! ${
@@ -605,6 +815,16 @@ export default function App() {
       if (savedInvoice) {
         await saveInvoiceToFirestore(savedInvoice).catch((err) => console.warn('Firestore invoice update:', err));
       }
+      pushTransactionNotification({
+        type: 'invoice_updated',
+        title: `Faktur Diperbarui (${invoiceData.invoiceNumber})`,
+        message: `Data faktur ${invoiceData.invoiceNumber} a.n. ${invoiceData.customerName} diperbarui (Belanja ${formatRupiah(invoiceData.purchaseAmount)} · Cashback ${formatRupiah(invoiceData.cashbackAmount)}).`,
+        customerName: invoiceData.customerName,
+        invoiceNumber: invoiceData.invoiceNumber,
+        amount: invoiceData.cashbackAmount,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: 'invoices',
+      });
       showToast(`Faktur ${invoiceData.invoiceNumber} berhasil disimpan ke Firebase Cloud.`);
     } else {
       // Add new
@@ -617,6 +837,16 @@ export default function App() {
       setInvoices(updated);
       saveStoredInvoices(updated);
       await saveInvoiceToFirestore(newInvoice).catch((err) => console.warn('Firestore invoice add:', err));
+      pushTransactionNotification({
+        type: 'invoice_created',
+        title: `Faktur Baru (${newInvoice.invoiceNumber})`,
+        message: `Transaksi baru a.n. ${invoiceData.customerName} senilai ${formatRupiah(invoiceData.purchaseAmount)} (Cashback ${formatRupiah(invoiceData.cashbackAmount)}).`,
+        customerName: invoiceData.customerName,
+        invoiceNumber: newInvoice.invoiceNumber,
+        amount: invoiceData.cashbackAmount,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: 'invoices',
+      });
       showToast(`Faktur ${newInvoice.invoiceNumber} (${invoiceData.customerName}) tersimpan ke Firebase Cloud.`);
     }
 
@@ -738,10 +968,23 @@ export default function App() {
       showToast('Akses ditolak: hapus faktur hanya untuk Mode Admin.');
       return;
     }
+    const targetInv = invoices.find((inv) => inv.id === invoiceId);
     const updated = invoices.filter((inv) => inv.id !== invoiceId);
     setInvoices(updated);
     saveStoredInvoices(updated);
     await deleteInvoiceFromFirestore(invoiceId).catch((err) => console.warn('Firestore invoice delete:', err));
+    if (targetInv) {
+      pushTransactionNotification({
+        type: 'invoice_deleted',
+        title: `Faktur Dihapus (${targetInv.invoiceNumber})`,
+        message: `Faktur ${targetInv.invoiceNumber} a.n. ${targetInv.customerName} (${formatRupiah(targetInv.cashbackAmount)}) telah dihapus.`,
+        customerName: targetInv.customerName,
+        invoiceNumber: targetInv.invoiceNumber,
+        amount: targetInv.cashbackAmount,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: 'invoices',
+      });
+    }
     showToast('Faktur berhasil dihapus dari Firebase Cloud.');
   };
 
@@ -767,6 +1010,18 @@ export default function App() {
     saveStoredInvoices(updated);
     if (updatedInv) {
       await saveInvoiceToFirestore(updatedInv).catch((err) => console.warn('Firestore status update:', err));
+      const statusLabel =
+        newStatus === 'disbursed' ? 'Sudah Cair' : newStatus === 'ready' ? 'Siap Cair' : 'Menunggu';
+      pushTransactionNotification({
+        type: newStatus === 'disbursed' ? 'disbursement_completed' : 'status_updated',
+        title: `Status Klaim: ${statusLabel}`,
+        message: `Faktur ${updatedInv.invoiceNumber} a.n. ${updatedInv.customerName} diubah ke status "${statusLabel}".`,
+        customerName: updatedInv.customerName,
+        invoiceNumber: updatedInv.invoiceNumber,
+        amount: updatedInv.cashbackAmount,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: newStatus === 'disbursed' ? 'payout_records' : 'invoices',
+      });
     }
     showToast(`Status klaim faktur berhasil diperbarui di Firebase Cloud.`);
   };
@@ -783,12 +1038,19 @@ export default function App() {
       await deleteAllCancelRequestsFromFirestore().catch((err) =>
         console.warn('Reset cancel requests error:', err)
       );
+      await deleteAllNotificationsFromFirestore().catch((err) =>
+        console.warn('Reset notifications error:', err)
+      );
       saveStoredInvoices([]);
       saveStoredCancelRequests([]);
+      saveStoredNotifications([]);
+      saveReadNotificationIds([]);
       clearOpenDisbursementTarget();
       clearAllDisbursementDrafts();
       setInvoices([]);
       setCancelRequests([]);
+      setNotifications([]);
+      setReadNotificationIds([]);
       setDisbursingCustomer(null);
       setDisbursingInvoice(null);
       setReceiptInvoice(null);
@@ -833,6 +1095,16 @@ export default function App() {
     setInvoices(updated);
     saveStoredInvoices(updated);
     await saveInvoiceToFirestore(updatedInv).catch((err) => console.warn('Firestore disbursement update:', err));
+    pushTransactionNotification({
+      type: 'disbursement_completed',
+      title: `Pencairan Cashback (${inv.invoiceNumber})`,
+      message: `Cashback a.n. ${inv.customerName} sebesar ${formatRupiah(inv.cashbackAmount)} diserahkan kepada ${data.recipientName}${data.disbursedBy ? ` oleh ${data.disbursedBy}` : ''}.`,
+      customerName: inv.customerName,
+      invoiceNumber: inv.invoiceNumber,
+      amount: inv.cashbackAmount,
+      actor: data.disbursedBy || (appRole === 'admin' ? 'Admin' : 'Petugas'),
+      targetTab: 'payout_records',
+    });
     showToast(`Penerimaan cashback faktur ${inv.invoiceNumber} (${inv.customerName}) tersimpan ke Cloud!`);
   };
 
@@ -893,6 +1165,15 @@ export default function App() {
       if (changedInvoices.length > 0) {
         await batchUpdateInvoicesInFirestore(changedInvoices);
       }
+      pushTransactionNotification({
+        type: 'disbursement_completed',
+        title: `Cashback Dicairkan: ${customerName}`,
+        message: `Pencairan ${formatRupiah(data.totalCashbackPaid)} (${changedInvoices.length} faktur) diterima oleh ${data.recipientName}${data.disbursedBy ? ` · Petugas: ${data.disbursedBy}` : ''}.`,
+        customerName,
+        amount: data.totalCashbackPaid,
+        actor: data.disbursedBy || (appRole === 'admin' ? 'Admin' : 'Petugas'),
+        targetTab: 'payout_records',
+      });
       showToast(
         `Pencairan cashback konsumen ${customerName} sebesar ${formatRupiah(data.totalCashbackPaid)} berhasil dicatat & disimpan ke Cloud!`
       );
@@ -965,6 +1246,17 @@ export default function App() {
         );
       }
 
+      const revertedSum = changedInvoices.reduce((s, inv) => s + (Number(inv.cashbackAmount) || 0), 0);
+      pushTransactionNotification({
+        type: 'disbursement_reverted',
+        title: `Pencairan Dibatalkan: ${customerName}`,
+        message: `Status pencairan ${changedInvoices.length} faktur (${formatRupiah(revertedSum)}) a.n. ${customerName} dikembalikan menjadi Siap Cair.`,
+        customerName,
+        amount: revertedSum,
+        actor: appRole === 'admin' ? (effectiveIsSuperUser ? 'Super User' : 'Admin') : 'Petugas',
+        targetTab: 'payout_records',
+      });
+
       showToast(`Status pencairan untuk ${customerName} berhasil dibatalkan.`);
     } catch (err: any) {
       showToast('Gagal membatalkan pencairan: ' + (err?.message || 'Error'));
@@ -994,6 +1286,15 @@ export default function App() {
     setCancelRequests(updatedRequests);
     saveStoredCancelRequests(updatedRequests);
     await saveCancelRequestToFirestore(newRequest);
+    pushTransactionNotification({
+      type: 'cancel_requested',
+      title: `Pengajuan Batal Pencairan`,
+      message: `${requestedBy} mengajukan pembatalan pencairan a.n. ${customer.customerName} (${formatRupiah(customer.disbursedCashback)}). Alasan: ${reason}`,
+      customerName: customer.customerName,
+      amount: customer.disbursedCashback,
+      actor: requestedBy,
+      targetTab: 'payout_records',
+    });
     showToast(`Pengajuan pembatalan untuk ${customer.customerName} dikirim ke Admin untuk ACC.`);
   };
 
@@ -1017,6 +1318,15 @@ export default function App() {
     saveStoredCancelRequests(nextRequests);
     if (targetReq) {
       await saveCancelRequestToFirestore(targetReq);
+      pushTransactionNotification({
+        type: 'cancel_approved',
+        title: `Pengajuan Batal Di-ACC Admin`,
+        message: `Pembatalan pencairan a.n. ${targetReq.customerName} (${formatRupiah(targetReq.amount)}) disetujui Admin.`,
+        customerName: targetReq.customerName,
+        amount: targetReq.amount,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: 'payout_records',
+      });
       showToast(`Pengajuan batal pencairan ${targetReq.customerName} telah di-ACC. Petugas kini dapat membatalkan.`);
     }
   };
@@ -1041,6 +1351,15 @@ export default function App() {
     saveStoredCancelRequests(nextRequests);
     if (targetReq) {
       await saveCancelRequestToFirestore(targetReq);
+      pushTransactionNotification({
+        type: 'cancel_rejected',
+        title: `Pengajuan Batal Ditolak`,
+        message: `Pengajuan pembatalan pencairan a.n. ${targetReq.customerName} (${formatRupiah(targetReq.amount)}) ditolak oleh Admin.`,
+        customerName: targetReq.customerName,
+        amount: targetReq.amount,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: 'payout_records',
+      });
       showToast(`Pengajuan batal pencairan ${targetReq.customerName} ditolak.`);
     }
   };
@@ -1361,6 +1680,8 @@ export default function App() {
       setInvoices([]);
       setCustomers([]);
       setCancelRequests([]);
+      setNotifications([]);
+      setReadNotificationIds([]);
       setDisbursingCustomer(null);
       setDisbursingInvoice(null);
       setReceiptInvoice(null);
@@ -1421,6 +1742,8 @@ export default function App() {
       onSwitchToPetugas={handleSwitchToPetugas}
       pendingCancelCount={pendingCancelRequestsCount}
       onOpenCancelApprovals={() => setIsCancelApprovalsModalOpen(true)}
+      unreadNotificationsCount={unreadNotificationsCount}
+      onOpenNotifications={() => setIsNotificationModalOpen(true)}
     >
       {/* Main Viewport Container */}
       <main className={`flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-3.5 sm:py-6 ${receiptInvoice ? 'print:hidden' : ''}`}>
@@ -1844,6 +2167,31 @@ export default function App() {
           onConfirmInvoiceDisbursement={handleConfirmDisbursement}
         />
       )}
+
+      {/* Notification Center Modal & Device Notification Controls */}
+      <NotificationCenterModal
+        isOpen={isNotificationModalOpen}
+        onClose={() => setIsNotificationModalOpen(false)}
+        notifications={notifications}
+        readIds={readNotificationIds}
+        deviceNotifEnabled={deviceNotifEnabled}
+        devicePermission={devicePermission}
+        onEnableDeviceNotifications={handleEnableDeviceNotifications}
+        onToggleDeviceNotifEnabled={handleToggleDeviceNotifEnabled}
+        onTestDeviceNotification={async () => {
+          const ok = await sendTestDeviceNotification();
+          showToast(
+            ok
+              ? 'Notifikasi uji coba dikirim ke sistem perangkat Anda.'
+              : 'Tidak dapat menampilkan popup perangkat pada jendela ini.'
+          );
+        }}
+        onMarkAsRead={handleMarkNotificationAsRead}
+        onMarkAllAsRead={handleMarkAllNotificationsAsRead}
+        onDeleteNotification={handleDeleteNotification}
+        onClearAllNotifications={handleClearAllNotifications}
+        onNavigateNotification={handleNavigateFromNotification}
+      />
 
       {/* Real-time Connectivity Indicator */}
       <OfflineIndicator />

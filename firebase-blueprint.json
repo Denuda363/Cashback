@@ -131,6 +131,38 @@
         "executedAt": { "type": "string" }
       },
       "required": ["id", "customerName", "amount", "requestedBy", "reason", "status", "requestedAt"]
+    },
+    "TransactionNotification": {
+      "title": "TransactionNotification",
+      "description": "Catatan notifikasi real-time untuk setiap transaksi faktur, pencairan cashback, impor, dan pengajuan pembatalan",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "type": {
+          "type": "string",
+          "enum": [
+            "invoice_created",
+            "invoice_updated",
+            "invoice_deleted",
+            "invoice_imported",
+            "status_updated",
+            "disbursement_completed",
+            "disbursement_reverted",
+            "cancel_requested",
+            "cancel_approved",
+            "cancel_rejected"
+          ]
+        },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "customerName": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "amount": { "type": "number" },
+        "actor": { "type": "string" },
+        "targetTab": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "type", "title", "message", "createdAt"]
     }
   },
   "firestore": {
@@ -153,6 +185,10 @@
     "/cancel_requests/{requestId}": {
       "schema": { "$ref": "#/entities/DisbursementCancelRequest" },
       "description": "Koleksi pengajuan pembatalan pencairan cashback dari petugas"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/TransactionNotification" },
+      "description": "Koleksi notifikasi real-time setiap aktivitas transaksi cashback"
     }
   }
 }

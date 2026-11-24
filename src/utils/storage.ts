@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS } from '../data/initialData';
-import { ActiveTab, AppRole, AppTheme, CashbackSettings, ClockStyle, CustomerMaster, CustomerSummary, DisbursementCancelRequest, Invoice, NavPosition, CustomerBenefitType } from '../types/cashback';
+import { ActiveTab, AppRole, AppTheme, CashbackSettings, ClockStyle, CustomerMaster, CustomerSummary, DisbursementCancelRequest, Invoice, NavPosition, CustomerBenefitType, TransactionNotification } from '../types/cashback';
 
 const INVOICES_KEY = 'cashback_app_invoices_v2';
 const SETTINGS_KEY = 'cashback_app_settings_v2';
@@ -14,6 +14,9 @@ const DISBURSEMENT_OFFICER_KEY = 'cashback_app_disbursement_officer_v1';
 const APP_ROLE_KEY = 'cashback_app_role_v1';
 const IS_SUPERUSER_KEY = 'cashback_app_is_superuser_v1';
 const CANCEL_REQUESTS_KEY = 'cashback_app_cancel_requests_v1';
+const NOTIFICATIONS_KEY = 'cashback_app_notifications_v1';
+const NOTIF_READ_IDS_KEY = 'cashback_app_notif_read_ids_v1';
+const DEVICE_NOTIF_ENABLED_KEY = 'cashback_app_device_notif_enabled_v1';
 const SUPERUSER_ADMIN_PIN = '151219';
 
 const VALID_TABS: ActiveTab[] = [
@@ -170,6 +173,61 @@ export function saveStoredCancelRequests(requests: DisbursementCancelRequest[]):
     localStorage.setItem(CANCEL_REQUESTS_KEY, JSON.stringify(requests));
   } catch (e) {
     console.warn('Failed to cache cancel requests in localStorage:', e);
+  }
+}
+
+export function loadStoredNotifications(): TransactionNotification[] {
+  try {
+    const raw = localStorage.getItem(NOTIFICATIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredNotifications(items: TransactionNotification[]): void {
+  try {
+    localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(items.slice(0, 200)));
+  } catch (e) {
+    console.warn('Failed to cache notifications in localStorage:', e);
+  }
+}
+
+export function loadReadNotificationIds(): string[] {
+  try {
+    const raw = localStorage.getItem(NOTIF_READ_IDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveReadNotificationIds(ids: string[]): void {
+  try {
+    localStorage.setItem(NOTIF_READ_IDS_KEY, JSON.stringify(ids.slice(-500)));
+  } catch (e) {
+    console.warn('Failed to save read notification IDs:', e);
+  }
+}
+
+export function loadDeviceNotifEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(DEVICE_NOTIF_ENABLED_KEY);
+    return raw === null ? true : raw === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function saveDeviceNotifEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(DEVICE_NOTIF_ENABLED_KEY, enabled ? 'true' : 'false');
+  } catch (e) {
+    console.warn('Failed to save device notification preference:', e);
   }
 }
 
@@ -614,6 +672,8 @@ export function wipeAllLocalData(): void {
     localStorage.setItem(INVOICES_KEY, JSON.stringify([]));
     localStorage.setItem(CUSTOMERS_KEY, JSON.stringify([]));
     localStorage.setItem(CANCEL_REQUESTS_KEY, JSON.stringify([]));
+    localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify([]));
+    localStorage.removeItem(NOTIF_READ_IDS_KEY);
     localStorage.removeItem(DISBURSEMENT_DRAFTS_KEY);
     localStorage.removeItem(OPEN_DISBURSEMENT_KEY);
   } catch (e) {

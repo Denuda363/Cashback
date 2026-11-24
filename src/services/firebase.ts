@@ -21,7 +21,7 @@ import {
   writeBatch
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { CashbackSettings, CustomerMaster, DisbursementCancelRequest, Invoice } from '../types/cashback';
+import { CashbackSettings, CustomerMaster, DisbursementCancelRequest, Invoice, TransactionNotification } from '../types/cashback';
 
 // Export Project & Database Identifiers
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
@@ -124,6 +124,7 @@ export const CUSTOMERS_COLLECTION = 'customers';
 export const SETTINGS_COLLECTION = 'settings';
 export const SYSTEM_COLLECTION = 'system';
 export const CANCEL_REQUESTS_COLLECTION = 'cancel_requests';
+export const NOTIFICATIONS_COLLECTION = 'notifications';
 export const MAIN_SETTINGS_DOC_ID = 'current_settings';
 export const SYSTEM_INFO_DOC_ID = 'database_info';
 
@@ -519,6 +520,76 @@ export async function saveCancelRequestToFirestore(req: DisbursementCancelReques
 }
 
 // -------------------------------------------------------------
+// Firestore Database Operations: Transaction Notifications
+// -------------------------------------------------------------
+export function subscribeFirestoreNotifications(
+  onData: (notifications: TransactionNotification[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const colRef = collection(db, NOTIFICATIONS_COLLECTION);
+
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items: TransactionNotification[] = [];
+      snapshot.forEach((d) => {
+        items.push({
+          id: d.id,
+          ...d.data(),
+        } as TransactionNotification);
+      });
+      items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      onData(items.slice(0, 200));
+    },
+    (error) => {
+      console.warn('Notifications onSnapshot warning:', error);
+      if (onError && error instanceof Error) onError(error);
+    }
+  );
+}
+
+export async function saveNotificationToFirestore(notif: TransactionNotification): Promise<void> {
+  const path = `${NOTIFICATIONS_COLLECTION}/${notif.id}`;
+  try {
+    const sanitized = sanitizeForFirestore(notif);
+    const docRef = doc(db, NOTIFICATIONS_COLLECTION, notif.id);
+    await setDoc(docRef, sanitized, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteNotificationFromFirestore(notificationId: string): Promise<void> {
+  const path = `${NOTIFICATIONS_COLLECTION}/${notificationId}`;
+  try {
+    const docRef = doc(db, NOTIFICATIONS_COLLECTION, notificationId);
+    await deleteDoc(docRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteAllNotificationsFromFirestore(): Promise<number> {
+  try {
+    let deletedCount = 0;
+    const snap = await getDocs(collection(db, NOTIFICATIONS_COLLECTION));
+    deletedCount = snap.size;
+    if (!snap.empty) {
+      const BATCH_SIZE = 400;
+      const docs = snap.docs;
+      for (let i = 0; i < docs.length; i += BATCH_SIZE) {
+        const batch = writeBatch(db);
+        docs.slice(i, i + BATCH_SIZE).forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    }
+    return deletedCount;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, NOTIFICATIONS_COLLECTION);
+  }
+}
+
+// -------------------------------------------------------------
 // Full Database Re-Sync (Upload all local state to Firestore)
 // -------------------------------------------------------------
 export async function forceSyncAllToFirestore(
@@ -655,6 +726,11 @@ export async function deleteAllDataFromFirestore(): Promise<{
         await batch.commit();
       }
     }
+
+    // 4. Delete all notifications in batches
+    await deleteAllNotificationsFromFirestore().catch((err) =>
+      console.warn('Wipe notifications warning:', err)
+    );
 
     // 4. Update system table with wipe record
     const systemRef = doc(db, SYSTEM_COLLECTION, SYSTEM_INFO_DOC_ID);
