@@ -19,6 +19,7 @@ import {
   Lightbulb,
   Smartphone,
   Lock,
+  Printer,
 } from 'lucide-react';
 import { AppRole } from '../types/cashback';
 
@@ -26,6 +27,7 @@ interface UserGuideModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenSettings?: () => void;
+  onOpenPrintableBook?: () => void;
   appRole?: AppRole;
 }
 
@@ -49,6 +51,7 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
   isOpen,
   onClose,
   onOpenSettings,
+  onOpenPrintableBook,
   appRole = 'admin',
 }) => {
   const [activeSectionId, setActiveSectionId] = useState<string>('flow');
@@ -587,27 +590,43 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
             )}
           </div>
 
-          {onOpenSettings && (
-            <button
-              onClick={() => {
-                onClose();
-                onOpenSettings();
-              }}
-              className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors shrink-0"
-            >
-              {appRole === 'admin' ? (
-                <>
-                  <SettingsIcon className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Buka Menu Pengaturan</span>
-                </>
-              ) : (
-                <>
-                  <Lock className="w-3.5 h-3.5 text-amber-600" />
-                  <span>Masuk Mode Admin (PIN)</span>
-                </>
-              )}
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onOpenPrintableBook && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenPrintableBook();
+                }}
+                className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-600 rounded-lg shadow-2xs transition-colors"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Cetak / Bukukan (A4)</span>
+              </button>
+            )}
+
+            {onOpenSettings && (
+              <button
+                onClick={() => {
+                  onClose();
+                  onOpenSettings();
+                }}
+                className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors"
+              >
+                {appRole === 'admin' ? (
+                  <>
+                    <SettingsIcon className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Buka Menu Pengaturan</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Masuk Mode Admin (PIN)</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Body Layout: Sidebar Navigation + Main Reading Content */}

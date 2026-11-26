@@ -55,6 +55,7 @@ import {
   Minus,
   Square,
   Copy,
+  Printer,
 } from 'lucide-react';
 import { AppTheme, CashbackSettings, ClockStyle, CustomerMaster, Invoice, NavPosition, TierRule, CompanyProfile } from '../types/cashback';
 import { calculateCashback, formatRupiah } from '../utils/cashbackCalculator';
@@ -81,6 +82,7 @@ interface SettingsModalProps {
   onRestoreBackup: (backup: AppBackupData) => Promise<void>;
   onWipeAllDataPermanent: () => Promise<void>;
   onOpenGuide?: () => void;
+  onOpenPrintableBook?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -102,6 +104,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onRestoreBackup,
   onWipeAllDataPermanent,
   onOpenGuide,
+  onOpenPrintableBook,
 }) => {
   // Navigation Tabs inside Settings
   const [activeTab, setActiveTab] = useState<'rules' | 'company' | 'database'>('rules');
@@ -644,6 +647,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="flex items-center gap-1 shrink-0"
                 onDoubleClick={(e) => e.stopPropagation()}
               >
+                {onOpenPrintableBook && (
+                  <button
+                    type="button"
+                    onClick={onOpenPrintableBook}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors"
+                    title="Buka & Cetak Buku Panduan Resmi (Format Cetak A4)"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="hidden sm:inline">Cetak Buku A4</span>
+                  </button>
+                )}
+
                 {onOpenGuide && (
                   <button
                     type="button"
@@ -652,7 +667,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     title="Buka panduan lengkap penggunaan aplikasi"
                   >
                     <BookOpen className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Buku Panduan</span>
+                    <span className="hidden sm:inline">Panduan Interaktif</span>
                   </button>
                 )}
 
@@ -746,35 +761,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {activeTab === 'rules' && (
             <div className="space-y-4 sm:space-y-5">
               
-              {/* User Guide Card Banner */}
-              {onOpenGuide && (
-                <div className="p-3.5 sm:p-4 rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
-                  <div className="flex items-start sm:items-center gap-3">
-                    <div className="p-2 rounded-xl bg-emerald-700 text-white shrink-0 mt-0.5 sm:mt-0 shadow-xs">
-                      <BookOpen className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="font-bold text-slate-900 text-xs sm:text-sm">
-                          Panduan Lengkap Penggunaan Aplikasi
-                        </h3>
-                        <span className="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded-full font-bold">
-                          Langkah demi Langkah
-                        </span>
+              {/* User Guide & Printable Book Card Banner */}
+              {(onOpenGuide || onOpenPrintableBook) && (
+                <div className="p-3.5 sm:p-4 rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-teal-50 to-slate-50 flex flex-col gap-3 shadow-2xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start sm:items-center gap-3">
+                      <div className="p-2.5 rounded-xl bg-slate-900 text-emerald-400 shrink-0 mt-0.5 sm:mt-0 shadow-xs">
+                        <BookOpen className="w-4 h-4" />
                       </div>
-                      <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
-                        Petunjuk detail mulai dari konfigurasi cashback, master konsumen, input faktur, kirim bukti WA, hingga backup database.
-                      </p>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-bold text-slate-900 text-xs sm:text-sm">
+                            Buku Panduan Penggunaan Aplikasi (Format Cetak A4)
+                          </h3>
+                          <span className="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded font-bold">
+                            12 Halaman Resmi
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                          Tersedia buku panduan lengkap berstruktur penerbitan: <strong>Cover Eksklusif</strong>,{' '}
+                          <strong>Kata Pengantar</strong>, <strong>Daftar Isi</strong>,{' '}
+                          <strong>Materi Pengenalan &amp; Cara Penggunaan Aplikasi</strong>, hingga{' '}
+                          <strong>Penutup</strong> &mdash; disusun oleh <strong>Denuda</strong>.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {onOpenPrintableBook && (
+                        <button
+                          type="button"
+                          onClick={onOpenPrintableBook}
+                          className="flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg shadow-xs transition-colors"
+                        >
+                          <Printer className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Cetak / Bukukan (A4)</span>
+                        </button>
+                      )}
+                      {onOpenGuide && (
+                        <button
+                          type="button"
+                          onClick={onOpenGuide}
+                          className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-emerald-800 bg-white hover:bg-emerald-50 border border-emerald-300 rounded-lg transition-colors"
+                        >
+                          <BookOpen className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>Panduan Cepat</span>
+                        </button>
+                      )}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onOpenGuide}
-                    className="flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg shadow-xs transition-colors shrink-0"
-                  >
-                    <BookOpen className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Buka Panduan Lengkap</span>
-                  </button>
                 </div>
               )}
 

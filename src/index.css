@@ -1336,10 +1336,112 @@ main .bg-white .p-2.rounded-lg {
     inset 0 2px 0 0 #ffffff !important;
 }
 
+/* =========================================================================
+ * SMOOTH CHOREOGRAPHED PAGE TRANSITIONS (GPU-Composited)
+ * ========================================================================= */
+.page-transition-stage {
+  perspective: 1400px;
+  transform-style: preserve-3d;
+}
+
+@keyframes pageEnterForward {
+  0% {
+    opacity: 0;
+    transform: translate3d(26px, 8px, -18px) scale(0.986);
+    filter: blur(4px);
+  }
+  65% {
+    opacity: 1;
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes pageEnterBackward {
+  0% {
+    opacity: 0;
+    transform: translate3d(-26px, 8px, -18px) scale(0.986);
+    filter: blur(4px);
+  }
+  65% {
+    opacity: 1;
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes pageTransitionBeam {
+  0% {
+    opacity: 0.95;
+    transform: translate3d(-35%, 0, 0) scaleX(0.35);
+  }
+  45% {
+    opacity: 1;
+    transform: translate3d(15%, 0, 0) scaleX(0.9);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(100%, 0, 0) scaleX(0.4);
+  }
+}
+
+.page-transition-forward {
+  animation: pageEnterForward 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity, filter;
+}
+
+.page-transition-backward {
+  animation: pageEnterBackward 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity, filter;
+}
+
+.page-transition-beam {
+  animation: pageTransitionBeam 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-transition-forward,
+  .page-transition-backward {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+  }
+  .page-transition-beam {
+    display: none !important;
+  }
+}
+
+/* =========================================================================
+ * PRINTABLE USER GUIDE BOOK TYPOGRAPHY & A4 PRINT PAGINATION
+ * ========================================================================= */
+.font-book-display {
+  font-family: 'Playfair Display', Georgia, 'Times New Roman', serif;
+}
+
+.font-book-serif {
+  font-family: 'Lora', Georgia, 'Times New Roman', serif;
+}
+
+.book-sheet {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
 /* Force clean white flat presentation during printing regardless of active theme */
 @media print {
   body.printing-official-receipt #root,
-  body.printing-receipt-modal #root {
+  body.printing-receipt-modal #root,
+  body.printing-book-guide #root {
     display: none !important;
   }
 
@@ -1354,6 +1456,49 @@ main .bg-white .p-2.rounded-lg {
     -webkit-backdrop-filter: none !important;
     box-shadow: none !important;
     transform: none !important;
+  }
+
+  body.printing-book-guide {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body.printing-book-guide .book-guide-print-root {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  body.printing-book-guide .book-sheet {
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 270mm !important;
+    box-sizing: border-box !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    page-break-after: always;
+    break-after: page;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-book-guide .book-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  body.printing-book-guide .book-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
 

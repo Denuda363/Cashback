@@ -66,6 +66,7 @@ import { LiveClockBanner } from './components/LiveClockBanner';
 import { ImportExcelModal } from './components/ImportExcelModal';
 import { ImportCustomerModal } from './components/ImportCustomerModal';
 import { UserGuideModal } from './components/UserGuideModal';
+import { PrintableGuideBookModal } from './components/PrintableGuideBookModal';
 import { AboutModal } from './components/AboutModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { DisbursementModal, CustomerDisbursementData } from './components/DisbursementModal';
@@ -101,6 +102,16 @@ import {
   FIRESTORE_DATABASE_ID,
   FIREBASE_PROJECT_ID,
 } from './services/firebase';
+
+const TAB_ORDER: ActiveTab[] = [
+  'dashboard',
+  'top10',
+  'invoices',
+  'payout_records',
+  'customers',
+  'master_customers',
+  'settings',
+];
 
 export default function App() {
   const [invoices, setInvoices] = useState<Invoice[]>(() => loadStoredInvoices());
@@ -150,6 +161,35 @@ export default function App() {
   const isPetugasReadOnly = appRole !== 'admin';
   const effectiveActiveTab: ActiveTab =
     appRole !== 'admin' && activeTab === 'settings' ? 'payout_records' : activeTab;
+
+  const prevTabRef = useRef<ActiveTab>(effectiveActiveTab);
+  const [navTransition, setNavTransition] = useState<{
+    key: number;
+    direction: 'forward' | 'backward';
+  }>({ key: 0, direction: 'forward' });
+  const [showTransitionBeam, setShowTransitionBeam] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (prevTabRef.current === effectiveActiveTab) return;
+    const prevIdx = TAB_ORDER.indexOf(prevTabRef.current);
+    const nextIdx = TAB_ORDER.indexOf(effectiveActiveTab);
+    const direction: 'forward' | 'backward' =
+      prevIdx === -1 || nextIdx === -1 || nextIdx >= prevIdx ? 'forward' : 'backward';
+    prevTabRef.current = effectiveActiveTab;
+
+    setNavTransition((prev) => ({ key: prev.key + 1, direction }));
+    setShowTransitionBeam(true);
+
+    if (typeof window !== 'undefined' && window.scrollY > 80) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    const timer = window.setTimeout(() => {
+      setShowTransitionBeam(false);
+    }, 520);
+
+    return () => window.clearTimeout(timer);
+  }, [effectiveActiveTab]);
 
   useEffect(() => {
     saveStoredActiveTab(activeTab);
@@ -310,6 +350,7 @@ export default function App() {
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isImportCustomerModalOpen, setIsImportCustomerModalOpen] = useState(false);
   const [isGuideModalOpen, setIsGuideModalOpen] = useState(false);
+  const [isPrintableBookOpen, setIsPrintableBookOpen] = useState(false);
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
   const [disbursingInvoice, setDisbursingInvoice] = useState<Invoice | null>(null);
   const [disbursingCustomer, setDisbursingCustomer] = useState<CustomerSummary | null>(null);
@@ -1800,6 +1841,28 @@ export default function App() {
           </div>
         )}
 
+        {showTransitionBeam && (
+          <div
+            key={`beam-${navTransition.key}`}
+            aria-hidden="true"
+            className="fixed top-0 left-0 right-0 h-[3px] z-[65] pointer-events-none overflow-hidden print:hidden"
+          >
+            <div className="h-full w-2/3 bg-gradient-to-r from-transparent via-emerald-400 to-teal-300 shadow-[0_0_12px_rgba(16,185,129,0.75)] page-transition-beam" />
+          </div>
+        )}
+
+        {/* Choreographed Directional Smooth Page Transition Container */}
+        <div className="page-transition-stage relative">
+          <div
+            key={`${effectiveActiveTab}-${navTransition.key}`}
+            className={
+              navTransition.key === 0
+                ? ''
+                : navTransition.direction === 'forward'
+                ? 'page-transition-forward'
+                : 'page-transition-backward'
+            }
+          >
         {/* Tab 1: Dashboard Analytics (Admin Full / Petugas Read-Only) */}
         {effectiveActiveTab === 'dashboard' && (
           <DashboardAnalytics
@@ -1959,6 +2022,8 @@ export default function App() {
           />
         )}
 
+          </div>
+        </div>
       </main>
 
       {/* Footer */}
@@ -2095,6 +2160,10 @@ export default function App() {
             onRestoreBackup={handleRestoreBackup}
             onWipeAllDataPermanent={handleWipeAllDataPermanent}
             onOpenGuide={() => setIsGuideModalOpen(true)}
+            onOpenPrintableBook={() => {
+              setIsSettingsModalOpen(false);
+              setIsPrintableBookOpen(true);
+            }}
           />
 
           <ExportModal
@@ -2131,6 +2200,10 @@ export default function App() {
         isOpen={isGuideModalOpen}
         onClose={() => setIsGuideModalOpen(false)}
         appRole={appRole}
+        onOpenPrintableBook={() => {
+          setIsGuideModalOpen(false);
+          setIsPrintableBookOpen(true);
+        }}
         onOpenSettings={() => {
           if (appRole === 'admin') {
             setIsSettingsModalOpen(true);
@@ -2138,6 +2211,15 @@ export default function App() {
             setIsAdminPinModalOpen(true);
           }
         }}
+      />
+
+      {/* Printable / Book-Bindable A4 User Guide Book Modal */}
+      <PrintableGuideBookModal
+        isOpen={isPrintableBookOpen}
+        onClose={() => setIsPrintableBookOpen(false)}
+        storeName={settings.companyProfile?.companyName || settings.storeName}
+        companyProfile={settings.companyProfile}
+        settings={settings}
       />
 
       {/* About Application & Copyright Modal */}
