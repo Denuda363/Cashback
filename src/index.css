@@ -1479,7 +1479,6 @@ main .bg-white .p-2.rounded-lg {
   body.printing-book-guide .book-sheet {
     width: 100% !important;
     max-width: none !important;
-    min-height: 270mm !important;
     box-sizing: border-box !important;
     margin: 0 !important;
     box-shadow: none !important;
@@ -1491,6 +1490,21 @@ main .bg-white .p-2.rounded-lg {
     print-color-adjust: exact !important;
   }
 
+  body.printing-book-guide .book-cover-sheet {
+    page: bookCoverPage;
+    width: 210mm !important;
+    min-height: 297mm !important;
+    height: 297mm !important;
+    max-height: 297mm !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+  }
+
+  body.printing-book-guide .book-interior-sheet {
+    page: bookInteriorPage;
+    min-height: 270mm !important;
+  }
+
   body.printing-book-guide .book-sheet:last-child {
     page-break-after: auto;
     break-after: auto;
@@ -1500,5 +1514,15 @@ main .bg-white .p-2.rounded-lg {
     break-inside: avoid;
     page-break-inside: avoid;
   }
+}
+
+@page bookCoverPage {
+  size: A4 portrait;
+  margin: 0mm;
+}
+
+@page bookInteriorPage {
+  size: A4 portrait;
+  margin: 10mm;
 }
 

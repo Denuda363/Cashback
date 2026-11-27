@@ -772,14 +772,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="font-bold text-slate-900 text-xs sm:text-sm">
-                            Buku Panduan Penggunaan Aplikasi (Format Cetak A4)
+                            Buku Panduan Penggunaan Aplikasi (Cetak &amp; Export PDF)
                           </h3>
                           <span className="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded font-bold">
-                            12 Halaman Resmi
+                            Edisi Lengkap Bergambar
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
-                          Tersedia buku panduan lengkap berstruktur penerbitan: <strong>Cover Eksklusif</strong>,{' '}
+                          Tersedia buku panduan lengkap bergambar dengan struktur penerbitan: <strong>Cover Eksklusif</strong>,{' '}
                           <strong>Kata Pengantar</strong>, <strong>Daftar Isi</strong>,{' '}
                           <strong>Materi Pengenalan &amp; Cara Penggunaan Aplikasi</strong>, hingga{' '}
                           <strong>Penutup</strong> &mdash; disusun oleh <strong>Denuda</strong>.
@@ -795,7 +795,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           className="flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg shadow-xs transition-colors"
                         >
                           <Printer className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>Cetak / Bukukan (A4)</span>
+                          <span>Cetak / Export PDF</span>
                         </button>
                       )}
                       {onOpenGuide && (
