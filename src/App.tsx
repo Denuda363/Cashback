@@ -39,6 +39,10 @@ import {
   saveReadNotificationIds,
   loadDeviceNotifEnabled,
   saveDeviceNotifEnabled,
+  getOrCreateDeviceId,
+  getDeviceLabel,
+  loadPendingNotifications,
+  savePendingNotifications,
   AppBackupData
 } from './utils/storage';
 import {
@@ -135,10 +139,14 @@ export default function App() {
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
   const [isAdminPinModalOpen, setIsAdminPinModalOpen] = useState(false);
   const [isCancelApprovalsModalOpen, setIsCancelApprovalsModalOpen] = useState(false);
+  const [currentDeviceId] = useState<string>(() => getOrCreateDeviceId());
+  const [currentDeviceLabel] = useState<string>(() => getDeviceLabel());
+  const [notifSyncError, setNotifSyncError] = useState<string | null>(null);
 
   const initialNotifsLoadedRef = useRef<boolean>(false);
   const seenNotifIdsRef = useRef<Set<string>>(new Set(loadStoredNotifications().map((n) => n.id)));
   const locallyDispatchedNotifIdsRef = useRef<Set<string>>(new Set());
+  const pendingNotifsRef = useRef<TransactionNotification[]>(loadPendingNotifications());
   const deviceNotifEnabledRef = useRef<boolean>(deviceNotifEnabled);
 
   useEffect(() => {
@@ -208,13 +216,51 @@ export default function App() {
   const suppressedCustomerNamesRef = useRef<Set<string>>(new Set());
   const isReconcilingRef = useRef<boolean>(false);
 
-  // Firestore Real-time synchronization lifecycle
+  // Toast feedback state with clean timer cancellation
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
-    let unsubInvoices = () => {};
-    let unsubCustomers = () => {};
-    let unsubSettings = () => {};
-    let unsubCancelRequests = () => {};
-    let unsubNotifications = () => {};
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showToast = (msg: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToastMessage(msg);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3500);
+  };
+
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+
+  const flushPendingNotifications = async () => {
+    const queue = pendingNotifsRef.current;
+    if (!queue || queue.length === 0) return;
+
+    const remaining: TransactionNotification[] = [];
+    for (const item of queue) {
+      try {
+        await saveNotificationToFirestore(item);
+      } catch {
+        remaining.push(item);
+      }
+    }
+    pendingNotifsRef.current = remaining;
+    savePendingNotifications(remaining);
+  };
+
+  // Firestore Real-time synchronization lifecycle (always attach listeners immediately)
+  useEffect(() => {
+    let isMounted = true;
     let invoicesSnapReady = false;
     let customersSnapReady = false;
 
@@ -224,90 +270,160 @@ export default function App() {
       }
     };
 
-    // 1. Test Firestore Cloud connection automatically on mount
-    testFirestoreConnection().then(async (connected) => {
+    // Attach live real-time listeners unconditionally so offline/slow startups auto-sync upon reconnect
+    const unsubInvoices = subscribeFirestoreInvoices(
+      (liveInvoices) => {
+        if (!isMounted) return;
+        const nextInvoices = liveInvoices || [];
+        setInvoices(nextInvoices);
+        saveStoredInvoices(nextInvoices);
+        invoicesSnapReady = true;
+        markReadyIfBothLoaded();
+      },
+      () => {
+        if (isMounted) setIsReadyForAutoReconcile(true);
+      }
+    );
+
+    const unsubCustomers = subscribeFirestoreCustomers(
+      (liveCustomers) => {
+        if (!isMounted) return;
+        const nextCustomers = liveCustomers || [];
+        setCustomers(nextCustomers);
+        saveStoredCustomers(nextCustomers);
+        customersSnapReady = true;
+        markReadyIfBothLoaded();
+      },
+      () => {
+        if (isMounted) setIsReadyForAutoReconcile(true);
+      }
+    );
+
+    const unsubSettings = subscribeFirestoreSettings((liveSettings) => {
+      if (!isMounted) return;
+      if (liveSettings) {
+        setSettings(liveSettings);
+        saveStoredSettings(liveSettings);
+      }
+    });
+
+    const unsubCancelRequests = subscribeFirestoreCancelRequests((liveRequests) => {
+      if (!isMounted) return;
+      setCancelRequests(liveRequests);
+      saveStoredCancelRequests(liveRequests);
+    });
+
+    const unsubNotifications = subscribeFirestoreNotifications(
+      (liveNotifs, meta) => {
+        if (!isMounted) return;
+        setNotifSyncError(null);
+        if (meta && !meta.fromCache) {
+          setIsFirebaseConnected(true);
+          if (pendingNotifsRef.current.length > 0) {
+            void flushPendingNotifications();
+          }
+        }
+
+        // Merge any not-yet-synced local pending notifications so they never flicker out
+        const liveIds = new Set(liveNotifs.map((n) => n.id));
+        const stillPending = pendingNotifsRef.current.filter((p) => !liveIds.has(p.id));
+        const mergedNotifs = [...stillPending, ...liveNotifs]
+          .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+          .slice(0, 200);
+
+        setNotifications(mergedNotifs);
+        saveStoredNotifications(mergedNotifs);
+
+        const nowMs = Date.now();
+        const isInitialBatch = !initialNotifsLoadedRef.current;
+        const newRemoteNotifs: TransactionNotification[] = [];
+
+        for (const n of liveNotifs) {
+          const isFromThisDevice =
+            n.sourceDeviceId === currentDeviceId || locallyDispatchedNotifIdsRef.current.has(n.id);
+          const alreadySeen = seenNotifIdsRef.current.has(n.id);
+          seenNotifIdsRef.current.add(n.id);
+
+          if (!alreadySeen && !isFromThisDevice) {
+            const createdMs = new Date(n.createdAt).getTime();
+            const isRecent = !Number.isNaN(createdMs) && nowMs - createdMs <= 3 * 60 * 1000;
+            // On subsequent real-time updates notify immediately; on initial open also notify if recent (<3 mins)
+            if (!isInitialBatch || isRecent) {
+              newRemoteNotifs.push(n);
+            }
+          }
+        }
+
+        initialNotifsLoadedRef.current = true;
+
+        if (newRemoteNotifs.length > 0) {
+          const newest = newRemoteNotifs[0];
+          const sourceTag = newest.sourceDeviceLabel ? ` (${newest.sourceDeviceLabel})` : '';
+          showToastRef.current(`Perubahan baru${sourceTag}: ${newest.title}`);
+
+          if (deviceNotifEnabledRef.current) {
+            for (const remoteItem of newRemoteNotifs.slice(0, 3)) {
+              const createdMs = new Date(remoteItem.createdAt).getTime();
+              if (!Number.isNaN(createdMs) && nowMs - createdMs <= 5 * 60 * 1000) {
+                void sendDeviceSystemNotification(remoteItem);
+              }
+            }
+          }
+        }
+      },
+      (err) => {
+        if (!isMounted) return;
+        setNotifSyncError('Gagal sinkron notifikasi Cloud: ' + (err?.message || 'Periksa koneksi'));
+      }
+    );
+
+    const runConnectivityAndSeed = async () => {
+      const connected = await testFirestoreConnection();
+      if (!isMounted) return;
       setIsFirebaseConnected(connected);
       if (connected) {
-        // 2. Automatically ensure all required tables (invoices, customers, settings, system) exist in Firestore
+        await flushPendingNotifications();
         try {
           const res = await ensureFirestoreTablesExist(invoices, customers, settings);
-          if (res.seededTables.length > 0) {
+          if (isMounted && res.seededTables.length > 0) {
             console.log('Tabel Firestore berhasil otomatis dibuat/disinkronkan:', res.seededTables);
-            showToast(`Firebase Cloud aktif! Data tersinkronisasi otomatis.`);
+            showToastRef.current('Firebase Cloud aktif! Data tersinkronisasi otomatis.');
           }
         } catch (err) {
           console.warn('Auto table check error:', err);
         }
-
-        // 3. Attach live real-time listeners for instant multi-device sync
-        unsubInvoices = subscribeFirestoreInvoices((liveInvoices) => {
-          const nextInvoices = liveInvoices || [];
-          setInvoices(nextInvoices);
-          saveStoredInvoices(nextInvoices);
-          invoicesSnapReady = true;
-          markReadyIfBothLoaded();
-        });
-
-        unsubCustomers = subscribeFirestoreCustomers((liveCustomers) => {
-          const nextCustomers = liveCustomers || [];
-          setCustomers(nextCustomers);
-          saveStoredCustomers(nextCustomers);
-          customersSnapReady = true;
-          markReadyIfBothLoaded();
-        });
-
-        unsubSettings = subscribeFirestoreSettings((liveSettings) => {
-          if (liveSettings) {
-            setSettings(liveSettings);
-            saveStoredSettings(liveSettings);
-          }
-        });
-
-        unsubCancelRequests = subscribeFirestoreCancelRequests((liveRequests) => {
-          setCancelRequests(liveRequests);
-          saveStoredCancelRequests(liveRequests);
-        });
-
-        unsubNotifications = subscribeFirestoreNotifications((liveNotifs) => {
-          setNotifications(liveNotifs);
-          saveStoredNotifications(liveNotifs);
-
-          if (!initialNotifsLoadedRef.current) {
-            for (const n of liveNotifs) {
-              seenNotifIdsRef.current.add(n.id);
-            }
-            initialNotifsLoadedRef.current = true;
-            return;
-          }
-
-          const nowMs = Date.now();
-          for (const n of liveNotifs) {
-            const isNewRemote =
-              !seenNotifIdsRef.current.has(n.id) &&
-              !locallyDispatchedNotifIdsRef.current.has(n.id);
-            seenNotifIdsRef.current.add(n.id);
-
-            if (isNewRemote && deviceNotifEnabledRef.current) {
-              const createdMs = new Date(n.createdAt).getTime();
-              if (!Number.isNaN(createdMs) && nowMs - createdMs <= 5 * 60 * 1000) {
-                void sendDeviceSystemNotification(n);
-              }
-            }
-          }
-        });
       } else {
         setIsReadyForAutoReconcile(true);
       }
-    });
+    };
+
+    void runConnectivityAndSeed();
+
+    const handleOnline = () => {
+      setIsFirebaseConnected(true);
+      void flushPendingNotifications();
+      void testFirestoreConnection().then((ok) => {
+        if (isMounted) setIsFirebaseConnected(ok);
+      });
+    };
+    const handleOffline = () => {
+      setIsFirebaseConnected(false);
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
     return () => {
+      isMounted = false;
       unsubInvoices();
       unsubCustomers();
       unsubSettings();
       unsubCancelRequests();
       unsubNotifications();
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
     };
-  }, []);
+  }, [currentDeviceId]);
 
   // Keep Master Konsumen automatically aligned with real invoice data & deduplicated
   useEffect(() => {
@@ -360,28 +476,7 @@ export default function App() {
   const [startDateFilter, setStartDateFilter] = useState<string>('');
   const [endDateFilter, setEndDateFilter] = useState<string>('');
 
-  // Toast feedback state with clean timer cancellation
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-    };
-  }, []);
-
-  const showToast = (msg: string) => {
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    setToastMessage(msg);
-    toastTimerRef.current = window.setTimeout(() => {
-      setToastMessage(null);
-      toastTimerRef.current = null;
-    }, 3500);
-  };
 
   // Filter invoices based on global date range (e.g. 1 Jan 2026 - 30 Des 2026)
   const dateFilteredInvoices = useMemo(() => {
@@ -490,6 +585,8 @@ export default function App() {
       invoiceNumber: payload.invoiceNumber,
       amount: typeof payload.amount === 'number' ? Math.round(payload.amount) : undefined,
       actor: payload.actor,
+      sourceDeviceId: currentDeviceId,
+      sourceDeviceLabel: currentDeviceLabel,
       targetTab: payload.targetTab || 'invoices',
       createdAt: new Date().toISOString(),
     };
@@ -497,15 +594,28 @@ export default function App() {
     locallyDispatchedNotifIdsRef.current.add(newNotif.id);
     seenNotifIdsRef.current.add(newNotif.id);
 
+    // Queue locally first so offline writes still flush on reconnect
+    pendingNotifsRef.current = [
+      newNotif,
+      ...pendingNotifsRef.current.filter((item) => item.id !== newNotif.id),
+    ].slice(0, 100);
+    savePendingNotifications(pendingNotifsRef.current);
+
     setNotifications((prev) => {
       const next = [newNotif, ...prev.filter((item) => item.id !== newNotif.id)].slice(0, 200);
       saveStoredNotifications(next);
       return next;
     });
 
-    saveNotificationToFirestore(newNotif).catch((err) =>
-      console.warn('Firestore notification save:', err)
-    );
+    saveNotificationToFirestore(newNotif)
+      .then(() => {
+        pendingNotifsRef.current = pendingNotifsRef.current.filter((item) => item.id !== newNotif.id);
+        savePendingNotifications(pendingNotifsRef.current);
+        setNotifSyncError(null);
+      })
+      .catch((err) => {
+        console.warn('Firestore notification save (queued for retry):', err);
+      });
 
     if (deviceNotifEnabledRef.current) {
       void sendDeviceSystemNotification(newNotif);
@@ -552,6 +662,8 @@ export default function App() {
   };
 
   const handleDeleteNotification = async (id: string) => {
+    pendingNotifsRef.current = pendingNotifsRef.current.filter((n) => n.id !== id);
+    savePendingNotifications(pendingNotifsRef.current);
     setNotifications((prev) => {
       const next = prev.filter((n) => n.id !== id);
       saveStoredNotifications(next);
@@ -563,6 +675,8 @@ export default function App() {
   };
 
   const handleClearAllNotifications = async () => {
+    pendingNotifsRef.current = [];
+    savePendingNotifications([]);
     setNotifications([]);
     setReadNotificationIds([]);
     saveStoredNotifications([]);
@@ -784,6 +898,14 @@ export default function App() {
       console.warn('Firestore customer import sync error:', err)
     );
 
+    pushTransactionNotification({
+      type: 'customer_imported',
+      title: `Impor Master Konsumen Excel`,
+      message: `${addedCount} konsumen baru ditambahkan${updatedCount > 0 ? ` dan ${updatedCount} profil diperbarui` : ''} melalui Excel.`,
+      actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+      targetTab: 'master_customers',
+    });
+
     showToast(
       `Import selesai: ${addedCount} konsumen baru ditambahkan${updatedCount > 0 ? `, ${updatedCount} diperbarui` : ''} ke Master Data & Firebase Cloud!`
     );
@@ -935,6 +1057,17 @@ export default function App() {
       await saveSettingsToFirestore(nextSettings).catch((err) => console.warn('Sync override cleanup:', err));
     }
 
+    pushTransactionNotification({
+      type: 'cashback_adjusted',
+      title: `Paket Faktur Diubah (${invoice.invoiceNumber})`,
+      message: `Paket faktur ${invoice.invoiceNumber} a.n. ${invoice.customerName} diubah menjadi "${getBenefitLabel(nextBenefit)}".`,
+      customerName: invoice.customerName,
+      invoiceNumber: invoice.invoiceNumber,
+      amount: updatedInv.cashbackAmount,
+      actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+      targetTab: 'invoices',
+    });
+
     showToast(`Paket faktur ${invoice.invoiceNumber} diubah menjadi: "${getBenefitLabel(nextBenefit)}"`);
   };
 
@@ -998,6 +1131,14 @@ export default function App() {
         console.warn('Sync bulk override cleanup:', err)
       );
     }
+
+    pushTransactionNotification({
+      type: 'cashback_adjusted',
+      title: `Ubah Paket Massal (${changedInvoices.length} Faktur)`,
+      message: `${changedInvoices.length} faktur diubah paket haknya menjadi "${getBenefitLabel(nextBenefit)}".`,
+      actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+      targetTab: 'invoices',
+    });
 
     showToast(
       `Paket untuk ${changedInvoices.length} faktur berhasil diatur menjadi: "${getBenefitLabel(nextBenefit)}"`
@@ -1095,6 +1236,13 @@ export default function App() {
       setDisbursingCustomer(null);
       setDisbursingInvoice(null);
       setReceiptInvoice(null);
+      pushTransactionNotification({
+        type: 'data_synced',
+        title: `Reset Seluruh Faktur (${deletedCount} Data)`,
+        message: `${effectiveIsSuperUser ? 'Super User' : 'Admin'} mereset seluruh ${deletedCount} transaksi faktur dari Cloud & lokal.`,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: 'invoices',
+      });
       showToast(`Seluruh data faktur (${deletedCount} transaksi) berhasil di-reset dan dibersihkan dari Firebase Cloud!`);
     } catch (err: any) {
       console.error('Reset invoices error:', err);
@@ -1431,6 +1579,16 @@ export default function App() {
     setSettings(nextSettings);
     saveStoredSettings(nextSettings);
     await saveSettingsToFirestore(nextSettings).catch((err) => console.warn('Sync excluded settings:', err));
+    pushTransactionNotification({
+      type: 'cashback_adjusted',
+      title: exists ? `Hak Cashback Dipulihkan: ${customerName}` : `Konsumen Dicoret: ${customerName}`,
+      message: exists
+        ? `Hak cashback untuk ${customerName} dipulihkan kembali.`
+        : `Konsumen ${customerName} dicoret sementara dari daftar penerima cashback.`,
+      customerName,
+      actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+      targetTab: 'customers',
+    });
     showToast(
       exists
         ? `Hak cashback untuk ${customerName} berhasil dipulihkan.`
@@ -1452,6 +1610,14 @@ export default function App() {
     setSettings(nextSettings);
     saveStoredSettings(nextSettings);
     await saveSettingsToFirestore(nextSettings).catch((err) => console.warn('Sync benefit settings:', err));
+    pushTransactionNotification({
+      type: 'cashback_adjusted',
+      title: `Paket Konsumen Diubah: ${customerName}`,
+      message: `Paket hak untuk ${customerName} diatur menjadi "${getBenefitLabel(benefitType)}".`,
+      customerName,
+      actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+      targetTab: 'customers',
+    });
     showToast(`Paket untuk ${customerName} berhasil diatur ke: "${getBenefitLabel(benefitType)}"`);
   };
 
@@ -1479,6 +1645,22 @@ export default function App() {
     await saveSettingsToFirestore(nextSettings).catch((err) =>
       console.warn('Sync manual cashback override settings:', err)
     );
+    const roundedVal = manualAmount === null ? undefined : Math.max(0, Math.round(Number(manualAmount) || 0));
+    pushTransactionNotification({
+      type: 'cashback_adjusted',
+      title:
+        manualAmount === null
+          ? `Reset Pembulatan Cashback: ${customerName}`
+          : `Pembulatan Cashback: ${customerName}`,
+      message:
+        manualAmount === null
+          ? `Total cashback ${customerName} dikembalikan ke hitungan otomatis faktur.`
+          : `Total cashback ${customerName} diubah manual menjadi ${formatRupiah(roundedVal || 0)}.`,
+      customerName,
+      amount: roundedVal,
+      actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+      targetTab: 'customers',
+    });
     showToast(
       manualAmount === null
         ? `Total cashback ${customerName} dikembalikan ke hitungan otomatis faktur.`
@@ -1506,6 +1688,14 @@ export default function App() {
       if (updatedTarget) {
         await saveCustomerToFirestore(updatedTarget).catch((err) => console.warn('Firestore customer update:', err));
       }
+      pushTransactionNotification({
+        type: 'customer_updated',
+        title: `Data Konsumen Diperbarui`,
+        message: `Profil Master Konsumen a.n. ${customerData.name} telah diperbarui.`,
+        customerName: customerData.name,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: 'master_customers',
+      });
       showToast(`Data konsumen ${customerData.name} diperbarui di Firebase Cloud.`);
     } else {
       const newCust: CustomerMaster = {
@@ -1517,6 +1707,14 @@ export default function App() {
       setCustomers(updated);
       saveStoredCustomers(updated);
       await saveCustomerToFirestore(newCust).catch((err) => console.warn('Firestore customer add:', err));
+      pushTransactionNotification({
+        type: 'customer_created',
+        title: `Konsumen Baru (${newCust.customerCode})`,
+        message: `Konsumen baru a.n. ${newCust.name} berhasil didaftarkan ke Master Data.`,
+        customerName: newCust.name,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: 'master_customers',
+      });
       showToast(`Konsumen ${newCust.name} (${newCust.customerCode}) tersimpan ke Firebase Cloud.`);
     }
   };
@@ -1535,6 +1733,16 @@ export default function App() {
     setCustomers(updated);
     saveStoredCustomers(updated);
     await deleteCustomerFromFirestore(customerId).catch((err) => console.warn('Firestore customer delete:', err));
+    if (target) {
+      pushTransactionNotification({
+        type: 'customer_deleted',
+        title: `Konsumen Dihapus (${target.customerCode})`,
+        message: `Data konsumen a.n. ${target.name} dihapus dari Master Konsumen.`,
+        customerName: target.name,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: 'master_customers',
+      });
+    }
     showToast(`Konsumen ${target?.name || ''} berhasil dihapus dari Firebase Cloud.`);
   };
 
@@ -1568,6 +1776,13 @@ export default function App() {
       if (result.newCustomers.length > 0) parts.push(`${result.newCustomers.length} konsumen ditambahkan dari faktur`);
       if (result.updatedCustomers.length > 0) parts.push(`${result.updatedCustomers.length} profil kontak/tanggal dilengkapi`);
       if (result.duplicateIdsToDelete.length > 0) parts.push(`${result.duplicateIdsToDelete.length} duplikat dirapikan`);
+      pushTransactionNotification({
+        type: 'data_synced',
+        title: `Sinkronisasi Master Konsumen`,
+        message: `Sinkronisasi Master Konsumen dengan faktur: ${parts.join(', ')}.`,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: 'master_customers',
+      });
       showToast(`Sinkronisasi selesai: ${parts.join(', ')}.`);
     } catch (err: any) {
       console.error('Manual master sync error:', err);
@@ -1596,6 +1811,14 @@ export default function App() {
     saveStoredCustomers(updated);
     if (targetCust) {
       await saveCustomerToFirestore(targetCust).catch((err) => console.warn('Firestore status toggle:', err));
+      pushTransactionNotification({
+        type: 'customer_updated',
+        title: `Status Konsumen: ${targetCust.isActive ? 'Aktif' : 'Non-Aktif'}`,
+        message: `Status konsumen ${targetCust.name} (${targetCust.customerCode}) diubah menjadi ${targetCust.isActive ? 'Aktif' : 'Non-Aktif'}.`,
+        customerName: targetCust.name,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: 'master_customers',
+      });
     }
   };
 
@@ -1610,6 +1833,14 @@ export default function App() {
     setCustomers(updated);
     saveStoredCustomers(updated);
     await saveCustomerToFirestore(newCust).catch((err) => console.warn('Firestore quick add:', err));
+    pushTransactionNotification({
+      type: 'customer_created',
+      title: `Konsumen Baru (${newCust.customerCode})`,
+      message: `Konsumen baru a.n. ${newCust.name} didaftarkan saat penginputan faktur.`,
+      customerName: newCust.name,
+      actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+      targetTab: 'master_customers',
+    });
     showToast(`Konsumen ${newCust.name} (${newCust.customerCode}) didaftarkan ke Firebase Cloud.`);
   };
 
@@ -1646,6 +1877,17 @@ export default function App() {
     saveStoredInvoices(updatedInvoices);
     batchUpdateInvoicesInFirestore(updatedInvoices).catch((err) => console.warn('Firestore batch recalc:', err));
 
+    pushTransactionNotification({
+      type: 'settings_updated',
+      title: `Pengaturan Cashback & Profil Diperbarui`,
+      message:
+        newSettings.mode === 'tiered'
+          ? `Skema cashback diubah ke Mode Bertingkat (Tiered) dan diterapkan ke ${updatedInvoices.length} faktur.`
+          : `Aturan cashback diperbarui (${newSettings.flatPercentage}% Flat, Min Rp${newSettings.minPurchaseAmount.toLocaleString('id-ID')}) dan disinkronkan ke ${updatedInvoices.length} faktur.`,
+      actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+      targetTab: 'dashboard',
+    });
+
     showToast(
       newSettings.mode === 'tiered'
         ? `Pengaturan disimpan ke cloud! Mode Cashback Bertingkat (Tiered) aktif. Semua ${updatedInvoices.length} faktur otomatis sinkron!`
@@ -1657,6 +1899,7 @@ export default function App() {
     setIsSyncingWithCloud(true);
     try {
       await forceSyncAllToFirestore(invoices, customers, settings);
+      await flushPendingNotifications();
       showToast('Seluruh tabel faktur, konsumen, & pengaturan berhasil disinkronkan ke Firebase Firestore!');
     } catch (err) {
       console.error('Force sync error:', err);
@@ -1695,6 +1938,14 @@ export default function App() {
       // 3. Restore to Firestore Cloud
       await restoreBackupToFirestore(backup.invoices, backup.customers, backup.settings);
 
+      pushTransactionNotification({
+        type: 'data_synced',
+        title: `Data Dipulihkan dari Backup (.JSON)`,
+        message: `${backup.invoices.length} faktur dan ${backup.customers.length} konsumen dipulihkan dari file backup ke Cloud.`,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: 'dashboard',
+      });
+
       showToast(
         `Data berhasil dipulihkan dari backup: ${backup.invoices.length} faktur dan ${backup.customers.length} konsumen telah aktif di cloud & lokal!`
       );
@@ -1726,6 +1977,14 @@ export default function App() {
       setDisbursingCustomer(null);
       setDisbursingInvoice(null);
       setReceiptInvoice(null);
+
+      pushTransactionNotification({
+        type: 'data_synced',
+        title: `Seluruh Data Dihapus Permanen`,
+        message: `${wipeResult?.deletedInvoices || 0} faktur dan ${wipeResult?.deletedCustomers || 0} konsumen telah dibersihkan dari Cloud & lokal.`,
+        actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+        targetTab: 'dashboard',
+      });
 
       showToast(
         `Seluruh data berhasil dihapus permanen! (${wipeResult?.deletedInvoices || 0} faktur & ${wipeResult?.deletedCustomers || 0} konsumen telah dibersihkan dari Cloud & Lokal).`
@@ -2256,6 +2515,9 @@ export default function App() {
         onClose={() => setIsNotificationModalOpen(false)}
         notifications={notifications}
         readIds={readNotificationIds}
+        currentDeviceId={currentDeviceId}
+        isCloudConnected={isFirebaseConnected}
+        notifSyncError={notifSyncError}
         deviceNotifEnabled={deviceNotifEnabled}
         devicePermission={devicePermission}
         onEnableDeviceNotifications={handleEnableDeviceNotifications}

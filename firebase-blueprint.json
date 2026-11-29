@@ -134,7 +134,7 @@
     },
     "TransactionNotification": {
       "title": "TransactionNotification",
-      "description": "Catatan notifikasi real-time untuk setiap transaksi faktur, pencairan cashback, impor, dan pengajuan pembatalan",
+      "description": "Catatan notifikasi real-time untuk setiap perubahan data faktur, konsumen, pengaturan, pencairan cashback, impor, dan pengajuan pembatalan lintas perangkat",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
@@ -150,7 +150,14 @@
             "disbursement_reverted",
             "cancel_requested",
             "cancel_approved",
-            "cancel_rejected"
+            "cancel_rejected",
+            "customer_created",
+            "customer_updated",
+            "customer_deleted",
+            "customer_imported",
+            "cashback_adjusted",
+            "settings_updated",
+            "data_synced"
           ]
         },
         "title": { "type": "string" },
@@ -159,6 +166,8 @@
         "invoiceNumber": { "type": "string" },
         "amount": { "type": "number" },
         "actor": { "type": "string" },
+        "sourceDeviceId": { "type": "string" },
+        "sourceDeviceLabel": { "type": "string" },
         "targetTab": { "type": "string" },
         "createdAt": { "type": "string" }
       },

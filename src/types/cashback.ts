@@ -183,7 +183,14 @@ export type TransactionNotificationType =
   | 'disbursement_reverted'
   | 'cancel_requested'
   | 'cancel_approved'
-  | 'cancel_rejected';
+  | 'cancel_rejected'
+  | 'customer_created'
+  | 'customer_updated'
+  | 'customer_deleted'
+  | 'customer_imported'
+  | 'cashback_adjusted'
+  | 'settings_updated'
+  | 'data_synced';
 
 export interface TransactionNotification {
   id: string;
@@ -194,6 +201,8 @@ export interface TransactionNotification {
   invoiceNumber?: string;
   amount?: number;
   actor?: string;
+  sourceDeviceId?: string;
+  sourceDeviceLabel?: string;
   targetTab?: ActiveTab;
   createdAt: string;
 }

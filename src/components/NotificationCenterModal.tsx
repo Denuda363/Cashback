@@ -16,6 +16,16 @@ import {
   X,
   XCircle,
   Sparkles,
+  UserPlus,
+  UserCheck,
+  UserMinus,
+  Users,
+  SlidersHorizontal,
+  Settings,
+  Database,
+  Smartphone,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import {
   DeviceNotificationPermissionStatus,
@@ -30,6 +40,9 @@ interface NotificationCenterModalProps {
   onClose: () => void;
   notifications: TransactionNotification[];
   readIds: string[];
+  currentDeviceId?: string;
+  isCloudConnected?: boolean;
+  notifSyncError?: string | null;
   deviceNotifEnabled: boolean;
   devicePermission: DeviceNotificationPermissionStatus;
   onEnableDeviceNotifications: () => Promise<void>;
@@ -104,11 +117,53 @@ const getNotificationVisual = (type: TransactionNotificationType) => {
         badgeBg: 'bg-rose-100 text-rose-700 border-rose-200',
         label: 'Ditolak',
       };
+    case 'customer_created':
+      return {
+        icon: <UserPlus className="w-4 h-4" />,
+        badgeBg: 'bg-emerald-100 text-emerald-700 border-emerald-200',
+        label: 'Konsumen Baru',
+      };
+    case 'customer_updated':
+      return {
+        icon: <UserCheck className="w-4 h-4" />,
+        badgeBg: 'bg-sky-100 text-sky-700 border-sky-200',
+        label: 'Edit Konsumen',
+      };
+    case 'customer_deleted':
+      return {
+        icon: <UserMinus className="w-4 h-4" />,
+        badgeBg: 'bg-rose-100 text-rose-700 border-rose-200',
+        label: 'Hapus Konsumen',
+      };
+    case 'customer_imported':
+      return {
+        icon: <Users className="w-4 h-4" />,
+        badgeBg: 'bg-teal-100 text-teal-700 border-teal-200',
+        label: 'Impor Konsumen',
+      };
+    case 'cashback_adjusted':
+      return {
+        icon: <SlidersHorizontal className="w-4 h-4" />,
+        badgeBg: 'bg-violet-100 text-violet-700 border-violet-200',
+        label: 'Penyesuaian Hak',
+      };
+    case 'settings_updated':
+      return {
+        icon: <Settings className="w-4 h-4" />,
+        badgeBg: 'bg-amber-100 text-amber-800 border-amber-300',
+        label: 'Pengaturan',
+      };
+    case 'data_synced':
+      return {
+        icon: <Database className="w-4 h-4" />,
+        badgeBg: 'bg-indigo-100 text-indigo-700 border-indigo-200',
+        label: 'Sinkron / Backup',
+      };
     default:
       return {
         icon: <Bell className="w-4 h-4" />,
         badgeBg: 'bg-slate-100 text-slate-700 border-slate-200',
-        label: 'Transaksi',
+        label: 'Perubahan Data',
       };
   }
 };
@@ -118,6 +173,9 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   onClose,
   notifications,
   readIds,
+  currentDeviceId,
+  isCloudConnected = true,
+  notifSyncError = null,
   deviceNotifEnabled,
   devicePermission,
   onEnableDeviceNotifications,
@@ -188,8 +246,23 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-300 truncate">
-                Riwayat real-time semua transaksi & pencairan
+              <p className="text-[11px] text-slate-300 flex items-center gap-1.5 truncate">
+                {notifSyncError ? (
+                  <>
+                    <WifiOff className="w-3 h-3 text-rose-400 shrink-0" />
+                    <span className="text-rose-300 truncate">{notifSyncError}</span>
+                  </>
+                ) : isCloudConnected ? (
+                  <>
+                    <Wifi className="w-3 h-3 text-emerald-400 shrink-0" />
+                    <span className="truncate">Sinkron real-time di semua perangkat</span>
+                  </>
+                ) : (
+                  <>
+                    <WifiOff className="w-3 h-3 text-amber-400 shrink-0" />
+                    <span className="text-amber-200 truncate">Menunggu koneksi Cloud untuk sinkron...</span>
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -463,6 +536,21 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                       {notif.actor && (
                         <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-slate-100 text-slate-600">
                           oleh {notif.actor}
+                        </span>
+                      )}
+
+                      {(notif.sourceDeviceLabel || notif.sourceDeviceId) && (
+                        <span
+                          className={`px-1.5 py-0.5 text-[10px] font-medium rounded inline-flex items-center gap-1 ${
+                            currentDeviceId && notif.sourceDeviceId === currentDeviceId
+                              ? 'bg-slate-100 text-slate-600'
+                              : 'bg-sky-50 text-sky-700 border border-sky-200/80'
+                          }`}
+                        >
+                          <Smartphone className="w-2.5 h-2.5 shrink-0" />
+                          {currentDeviceId && notif.sourceDeviceId === currentDeviceId
+                            ? 'Perangkat ini'
+                            : notif.sourceDeviceLabel || 'Perangkat lain'}
                         </span>
                       )}
 

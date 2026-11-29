@@ -236,7 +236,14 @@ export async function ensureFirestoreTablesExist(
           databaseId: FIRESTORE_DATABASE_ID,
           projectId: FIREBASE_PROJECT_ID,
           lastSyncAt: new Date().toISOString(),
-          tables: [INVOICES_COLLECTION, CUSTOMERS_COLLECTION, SETTINGS_COLLECTION, SYSTEM_COLLECTION],
+          tables: [
+            INVOICES_COLLECTION,
+            CUSTOMERS_COLLECTION,
+            SETTINGS_COLLECTION,
+            SYSTEM_COLLECTION,
+            CANCEL_REQUESTS_COLLECTION,
+            NOTIFICATIONS_COLLECTION,
+          ],
         }));
         seededTables.push('system');
         console.log('✓ Tabel system status metadata berhasil diinisialisasi.');
@@ -523,13 +530,17 @@ export async function saveCancelRequestToFirestore(req: DisbursementCancelReques
 // Firestore Database Operations: Transaction Notifications
 // -------------------------------------------------------------
 export function subscribeFirestoreNotifications(
-  onData: (notifications: TransactionNotification[]) => void,
+  onData: (
+    notifications: TransactionNotification[],
+    meta?: { fromCache: boolean; hasPendingWrites: boolean }
+  ) => void,
   onError?: (err: Error) => void
 ): () => void {
   const colRef = collection(db, NOTIFICATIONS_COLLECTION);
 
   return onSnapshot(
     colRef,
+    { includeMetadataChanges: false },
     (snapshot) => {
       const items: TransactionNotification[] = [];
       snapshot.forEach((d) => {
@@ -539,11 +550,16 @@ export function subscribeFirestoreNotifications(
         } as TransactionNotification);
       });
       items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-      onData(items.slice(0, 200));
+      onData(items.slice(0, 200), {
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites,
+      });
     },
     (error) => {
       console.warn('Notifications onSnapshot warning:', error);
-      if (onError && error instanceof Error) onError(error);
+      if (onError) {
+        onError(error instanceof Error ? error : new Error(String(error)));
+      }
     }
   );
 }

@@ -17,6 +17,8 @@ const CANCEL_REQUESTS_KEY = 'cashback_app_cancel_requests_v1';
 const NOTIFICATIONS_KEY = 'cashback_app_notifications_v1';
 const NOTIF_READ_IDS_KEY = 'cashback_app_notif_read_ids_v1';
 const DEVICE_NOTIF_ENABLED_KEY = 'cashback_app_device_notif_enabled_v1';
+const DEVICE_ID_KEY = 'cashback_app_device_id_v1';
+const PENDING_NOTIFICATIONS_KEY = 'cashback_app_pending_notifs_v1';
 const SUPERUSER_ADMIN_PIN = '151219';
 
 const VALID_TABS: ActiveTab[] = [
@@ -228,6 +230,57 @@ export function saveDeviceNotifEnabled(enabled: boolean): void {
     localStorage.setItem(DEVICE_NOTIF_ENABLED_KEY, enabled ? 'true' : 'false');
   } catch (e) {
     console.warn('Failed to save device notification preference:', e);
+  }
+}
+
+export function getOrCreateDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(DEVICE_ID_KEY);
+    if (existing && existing.trim()) return existing;
+    const generated = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    localStorage.setItem(DEVICE_ID_KEY, generated);
+    return generated;
+  } catch {
+    return `dev-session-${Math.random().toString(36).slice(2, 8)}`;
+  }
+}
+
+export function getDeviceLabel(): string {
+  try {
+    if (typeof navigator === 'undefined') return 'Perangkat';
+    const ua = navigator.userAgent || '';
+    if (/Android/i.test(ua)) return 'HP Android';
+    if (/iPhone/i.test(ua)) return 'iPhone';
+    if (/iPad/i.test(ua)) return 'iPad';
+    if (/Windows/i.test(ua)) return 'PC Windows';
+    if (/Macintosh|Mac OS/i.test(ua)) return 'Mac';
+    if (/Linux/i.test(ua)) return 'Linux';
+    return 'Browser Web';
+  } catch {
+    return 'Perangkat';
+  }
+}
+
+export function loadPendingNotifications(): TransactionNotification[] {
+  try {
+    const raw = localStorage.getItem(PENDING_NOTIFICATIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePendingNotifications(items: TransactionNotification[]): void {
+  try {
+    if (!items || items.length === 0) {
+      localStorage.removeItem(PENDING_NOTIFICATIONS_KEY);
+    } else {
+      localStorage.setItem(PENDING_NOTIFICATIONS_KEY, JSON.stringify(items.slice(0, 100)));
+    }
+  } catch (e) {
+    console.warn('Failed to save pending notifications:', e);
   }
 }
 
