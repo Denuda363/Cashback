@@ -209,3 +209,59 @@ export interface TransactionNotification {
 
 export type DeviceNotificationPermissionStatus = 'granted' | 'denied' | 'default' | 'unsupported';
 
+export type FeatureState = 'enabled' | 'disabled' | 'premium';
+
+export type FeatureSize = 'major' | 'medium' | 'micro';
+
+export type FeatureCategory =
+  | 'navigation_modules'
+  | 'transactions_invoices'
+  | 'disbursement_payout'
+  | 'customers_analytics'
+  | 'settings_appearance'
+  | 'system_utilities';
+
+export interface FeatureDefinition {
+  id: string;
+  name: string;
+  description: string;
+  size: FeatureSize;
+  category: FeatureCategory;
+  tabHint?: ActiveTab;
+}
+
+export interface ActivationPackage {
+  id: string;
+  name: string;
+  code: string;
+  description: string;
+  price: number;
+  durationDays: number | null; // null = selamanya / lifetime
+  unlockAllPremium: boolean;
+  featureIds: string[];
+  isActive: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface DeveloperConfig {
+  username: string;
+  password: string;
+  developerName: string;
+  developerTitle: string;
+  developerWhatsapp: string;
+  purchaseInstructions: string;
+  featureStates: Record<string, FeatureState>;
+  packages: ActivationPackage[];
+  updatedAt: string;
+}
+
+export interface RedeemedLicense {
+  code: string;
+  packageId: string;
+  packageName: string;
+  activatedAt: string;
+  expiresAt?: string | null;
+}
+
+export type FeatureAccessStatus = 'allowed' | 'disabled' | 'locked_premium';

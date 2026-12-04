@@ -172,6 +172,42 @@
         "createdAt": { "type": "string" }
       },
       "required": ["id", "type", "title", "message", "createdAt"]
+    },
+    "ActivationPackage": {
+      "title": "ActivationPackage",
+      "description": "Paket aktivasi dan kode lisensi untuk fitur premium yang diatur oleh Developer",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "description": { "type": "string" },
+        "price": { "type": "number" },
+        "durationDays": { "type": ["number", "null"] },
+        "unlockAllPremium": { "type": "boolean" },
+        "featureIds": { "type": "array", "items": { "type": "string" } },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "name", "code", "price", "unlockAllPremium", "featureIds", "isActive", "createdAt"]
+    },
+    "DeveloperConfig": {
+      "title": "DeveloperConfig",
+      "description": "Konfigurasi kredensial mode developer, status setiap fitur (aktif/nonaktif/premium), serta daftar paket aktivasi",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string" },
+        "password": { "type": "string" },
+        "developerName": { "type": "string" },
+        "developerTitle": { "type": "string" },
+        "developerWhatsapp": { "type": "string" },
+        "purchaseInstructions": { "type": "string" },
+        "featureStates": { "type": "object" },
+        "packages": { "type": "array", "items": { "$ref": "#/entities/ActivationPackage" } },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["username", "password", "developerName", "featureStates", "packages", "updatedAt"]
     }
   },
   "firestore": {
@@ -198,6 +234,10 @@
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/TransactionNotification" },
       "description": "Koleksi notifikasi real-time setiap aktivitas transaksi cashback"
+    },
+    "/developer/{docId}": {
+      "schema": { "$ref": "#/entities/DeveloperConfig" },
+      "description": "Konfigurasi Mode Developer, kontrol status fitur, dan paket aktivasi lisensi"
     }
   }
 }

@@ -21,7 +21,8 @@ import {
   writeBatch
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { CashbackSettings, CustomerMaster, DisbursementCancelRequest, Invoice, TransactionNotification } from '../types/cashback';
+import { CashbackSettings, CustomerMaster, DeveloperConfig, DisbursementCancelRequest, Invoice, TransactionNotification } from '../types/cashback';
+import { DEFAULT_DEVELOPER_CONFIG, mergeDeveloperConfig } from '../utils/storage';
 
 // Export Project & Database Identifiers
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
@@ -125,8 +126,10 @@ export const SETTINGS_COLLECTION = 'settings';
 export const SYSTEM_COLLECTION = 'system';
 export const CANCEL_REQUESTS_COLLECTION = 'cancel_requests';
 export const NOTIFICATIONS_COLLECTION = 'notifications';
+export const DEVELOPER_COLLECTION = 'developer';
 export const MAIN_SETTINGS_DOC_ID = 'current_settings';
 export const SYSTEM_INFO_DOC_ID = 'database_info';
+export const DEVELOPER_CONFIG_DOC_ID = 'config';
 
 // -------------------------------------------------------------
 // Connection test per skill requirements
@@ -243,6 +246,7 @@ export async function ensureFirestoreTablesExist(
             SYSTEM_COLLECTION,
             CANCEL_REQUESTS_COLLECTION,
             NOTIFICATIONS_COLLECTION,
+            DEVELOPER_COLLECTION,
           ],
         }));
         seededTables.push('system');
@@ -252,6 +256,20 @@ export async function ensureFirestoreTablesExist(
       }
     } catch (e) {
       console.warn('Check system table error:', e);
+    }
+
+    // 5. Table: developer (Konfigurasi Mode Developer & Paket Aktivasi)
+    try {
+      const devRef = doc(db, DEVELOPER_COLLECTION, DEVELOPER_CONFIG_DOC_ID);
+      const devSnap = await getDoc(devRef);
+      if (!devSnap.exists()) {
+        await setDoc(devRef, sanitizeForFirestore(DEFAULT_DEVELOPER_CONFIG));
+        seededTables.push('developer');
+      } else {
+        existingTables.push('developer');
+      }
+    } catch (e) {
+      console.warn('Check developer table error:', e);
     }
 
     return {
@@ -602,6 +620,43 @@ export async function deleteAllNotificationsFromFirestore(): Promise<number> {
     return deletedCount;
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, NOTIFICATIONS_COLLECTION);
+  }
+}
+
+// -------------------------------------------------------------
+// Firestore Database Operations: Developer Mode & Activation Packages
+// -------------------------------------------------------------
+export function subscribeFirestoreDeveloperConfig(
+  onData: (config: DeveloperConfig) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const docRef = doc(db, DEVELOPER_COLLECTION, DEVELOPER_CONFIG_DOC_ID);
+
+  return onSnapshot(
+    docRef,
+    (snapshot) => {
+      if (snapshot.exists()) {
+        onData(mergeDeveloperConfig(snapshot.data() as Partial<DeveloperConfig>));
+      }
+    },
+    (error) => {
+      console.warn('Developer config onSnapshot warning:', error);
+      if (onError && error instanceof Error) onError(error);
+    }
+  );
+}
+
+export async function saveDeveloperConfigToFirestore(config: DeveloperConfig): Promise<void> {
+  const path = `${DEVELOPER_COLLECTION}/${DEVELOPER_CONFIG_DOC_ID}`;
+  try {
+    const sanitized = sanitizeForFirestore({
+      ...config,
+      updatedAt: new Date().toISOString(),
+    });
+    const docRef = doc(db, DEVELOPER_COLLECTION, DEVELOPER_CONFIG_DOC_ID);
+    await setDoc(docRef, sanitized);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 

@@ -62,6 +62,7 @@ import { calculateCashback, formatRupiah } from '../utils/cashbackCalculator';
 import { ConfirmDialog } from './ConfirmDialog';
 import { AppBackupData, parseBackupJSON } from '../utils/storage';
 import { PWAInstallModal, PWAInstallButton } from './PWAInstallPrompt';
+import { useFeatureGate } from '../context/FeatureGateContext';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -108,6 +109,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   // Navigation Tabs inside Settings
   const [activeTab, setActiveTab] = useState<'rules' | 'company' | 'database'>('rules');
+  const { isVisible, isAllowed, isPremiumLocked, guardFeature, openPremiumModal } = useFeatureGate();
+
+  const showBook = Boolean(onOpenPrintableBook && isVisible('med_printable_guide_book'));
+  const showGuide = Boolean(onOpenGuide && isVisible('med_interactive_guide'));
+  const showNavLayout = Boolean(onChangeNavPosition && navPosition && isVisible('med_settings_nav_layout'));
+  const showThemes = Boolean(onChangeAppTheme && isVisible('med_settings_themes'));
+  const showClocks = Boolean(onChangeClockStyle && isVisible('med_settings_clock_styles'));
+  const showCashbackRules = isVisible('med_settings_cashback_rules');
+  const showCompanyProfile = isVisible('med_settings_company_profile');
+  const showCloudSync = isVisible('med_settings_cloud_sync');
+  const showPwa = isVisible('mic_pwa_install');
+  const showBackupRestore = isVisible('med_settings_backup_restore');
+  const showDangerZone = isVisible('med_settings_danger_zone');
+  const showAdminPinSection = isVisible('med_admin_role');
+  const showWindowControls = isVisible('mic_settings_window_controls');
+
+  const hasRulesTab = showBook || showGuide || showNavLayout || showThemes || showClocks || showCashbackRules;
+  const hasCompanyTab = showCompanyProfile;
+  const hasDatabaseTab = showCloudSync || showPwa || showBackupRestore || showDangerZone || showAdminPinSection;
+
+  const renderSettingsPremiumCard = (featureId: string, title: string, desc: string) => (
+    <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+        <div className="p-2 rounded-lg bg-amber-100 text-amber-700 shrink-0">
+          <Crown className="w-4 h-4" />
+        </div>
+        <div className="min-w-0">
+          <div className="text-xs font-bold text-amber-950 flex items-center gap-1.5 flex-wrap">
+            <span>{title}</span>
+            <span className="px-1.5 py-0.5 text-[9.5px] rounded-full bg-amber-200/80 text-amber-900 uppercase">
+              Premium
+            </span>
+          </div>
+          <p className="text-[11px] text-amber-800 mt-0.5">{desc}</p>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={() => openPremiumModal(featureId)}
+        className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shrink-0 transition-colors"
+      >
+        Aktivasi Lisensi
+      </button>
+    </div>
+  );
 
   // Cashback Rules State
   const [mode, setMode] = useState<'flat' | 'tiered'>(settings.mode);
@@ -229,6 +275,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setBankAccountHolder(cp?.bankAccountHolder || '');
     setFooterNotes(cp?.footerNotes || '');
   }, [isOpen, settings]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (activeTab === 'rules' && !hasRulesTab) {
+      if (hasCompanyTab) setActiveTab('company');
+      else if (hasDatabaseTab) setActiveTab('database');
+    } else if (activeTab === 'company' && !hasCompanyTab) {
+      if (hasRulesTab) setActiveTab('rules');
+      else if (hasDatabaseTab) setActiveTab('database');
+    } else if (activeTab === 'database' && !hasDatabaseTab) {
+      if (hasRulesTab) setActiveTab('rules');
+      else if (hasCompanyTab) setActiveTab('company');
+    }
+  }, [isOpen, activeTab, hasRulesTab, hasCompanyTab, hasDatabaseTab]);
 
   if (!isOpen) return null;
 
@@ -426,9 +486,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    const cleanedPin = adminPinDraft.trim();
+    const canEditRules = isAllowed('med_settings_cashback_rules');
+    const canEditCompany = isAllowed('med_settings_company_profile');
+    const canEditAdminPin = isAllowed('med_admin_role');
+
+    const cleanedPin = canEditAdminPin ? adminPinDraft.trim() : (settings.adminPin || '');
     const cleanedConfirmPin = confirmAdminPinDraft.trim();
-    if (cleanedPin) {
+    if (canEditAdminPin && cleanedPin) {
       if (cleanedPin.length < 4) {
         setPinError('PIN Admin minimal 4 digit/karakter.');
         setActiveTab('database');
@@ -443,26 +507,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
     }
     setPinError(null);
-    
-    const finalCompanyName = companyName.trim() || storeName.trim();
 
-    const updatedCompanyProfile: CompanyProfile = {
-      companyName: finalCompanyName,
-      logoUrl: logoUrl || '',
-      tagline: tagline.trim(),
-      address: address.trim(),
-      city: city.trim(),
-      phone: phone.trim(),
-      email: email.trim(),
-      website: website.trim(),
-      taxNumber: taxNumber.trim(),
-      picName: picName.trim(),
-      picTitle: picTitle.trim(),
-      bankName: bankName.trim(),
-      bankAccountNumber: bankAccountNumber.trim(),
-      bankAccountHolder: bankAccountHolder.trim(),
-      footerNotes: footerNotes.trim(),
-    };
+    const finalCompanyName = canEditCompany
+      ? companyName.trim() || storeName.trim()
+      : settings.companyProfile?.companyName || settings.storeName;
+
+    const updatedCompanyProfile: CompanyProfile = canEditCompany
+      ? {
+          companyName: finalCompanyName,
+          logoUrl: logoUrl || '',
+          tagline: tagline.trim(),
+          address: address.trim(),
+          city: city.trim(),
+          phone: phone.trim(),
+          email: email.trim(),
+          website: website.trim(),
+          taxNumber: taxNumber.trim(),
+          picName: picName.trim(),
+          picTitle: picTitle.trim(),
+          bankName: bankName.trim(),
+          bankAccountNumber: bankAccountNumber.trim(),
+          bankAccountHolder: bankAccountHolder.trim(),
+          footerNotes: footerNotes.trim(),
+        }
+      : settings.companyProfile || initialCompany;
 
     const safeFlatPercentage =
       Number.isFinite(flatPercentage) && flatPercentage > 0
@@ -504,7 +572,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       };
     });
 
-    if (mode === 'tiered') {
+    if (canEditRules && mode === 'tiered') {
       const invalidTier = sanitizedTiers.find(
         (t) => t.maxSpend !== null && t.maxSpend < t.minSpend
       );
@@ -517,20 +585,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
     }
 
-    const finalSettings: CashbackSettings = {
-      ...settings,
-      mode,
-      flatPercentage: safeFlatPercentage,
-      tiers: sanitizedTiers,
-      minPurchaseAmount: safeMinPurchase,
-      maxCashbackPerTransaction: safeMaxCap,
-      minSpendForParcel: safeMinSpendParcel,
-      rounding,
-      claimValidityDays: safeValidityDays,
-      storeName: finalCompanyName,
-      companyProfile: updatedCompanyProfile,
-      adminPin: cleanedPin,
-    };
+    const finalSettings: CashbackSettings = canEditRules
+      ? {
+          ...settings,
+          mode,
+          flatPercentage: safeFlatPercentage,
+          tiers: sanitizedTiers,
+          minPurchaseAmount: safeMinPurchase,
+          maxCashbackPerTransaction: safeMaxCap,
+          minSpendForParcel: safeMinSpendParcel,
+          rounding,
+          claimValidityDays: safeValidityDays,
+          storeName: finalCompanyName,
+          companyProfile: updatedCompanyProfile,
+          adminPin: cleanedPin,
+        }
+      : {
+          ...settings,
+          storeName: finalCompanyName,
+          companyProfile: updatedCompanyProfile,
+          adminPin: cleanedPin,
+        };
 
     onSaveSettings(finalSettings);
     onClose();
@@ -626,9 +701,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             {/* Header / Windows-style Title Bar */}
             <div
-              onDoubleClick={() => handleToggleMaximizeWindow()}
+              onDoubleClick={() => {
+                if (showWindowControls) {
+                  guardFeature('mic_settings_window_controls', () => handleToggleMaximizeWindow());
+                }
+              }}
               className="px-4 py-3 sm:px-6 sm:py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50 select-none"
-              title="Klik dua kali untuk Maximize / Restore"
+              title={showWindowControls ? 'Klik dua kali untuk Maximize / Restore' : undefined}
             >
               <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
                 <div className="p-1.5 sm:p-2 bg-slate-900 text-white rounded-lg shrink-0">
@@ -647,7 +726,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="flex items-center gap-1 shrink-0"
                 onDoubleClick={(e) => e.stopPropagation()}
               >
-                {onOpenPrintableBook && (
+                {showBook && onOpenPrintableBook && (
                   <button
                     type="button"
                     onClick={onOpenPrintableBook}
@@ -656,10 +735,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   >
                     <Printer className="w-3.5 h-3.5 text-emerald-400" />
                     <span className="hidden sm:inline">Cetak Buku A4</span>
+                    {isPremiumLocked('med_printable_guide_book') && (
+                      <Crown className="w-3 h-3 text-amber-400 shrink-0" />
+                    )}
                   </button>
                 )}
 
-                {onOpenGuide && (
+                {showGuide && onOpenGuide && (
                   <button
                     type="button"
                     onClick={onOpenGuide}
@@ -668,37 +750,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   >
                     <BookOpen className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Panduan Interaktif</span>
+                    {isPremiumLocked('med_interactive_guide') && (
+                      <Crown className="w-3 h-3 text-amber-600 shrink-0" />
+                    )}
                   </button>
                 )}
 
                 {/* Windows-style Window Controls: Minimize, Maximize/Restore, Close */}
                 <div className="flex items-center bg-slate-200/60 border border-slate-200 rounded-lg p-0.5">
-                  <button
-                    type="button"
-                    onClick={handleMinimizeWindow}
-                    className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-white rounded-md transition-colors"
-                    title="Minimize (Perkecil ke sudut bawah)"
-                    aria-label="Minimize"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleToggleMaximizeWindow}
-                    className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-white rounded-md transition-colors"
-                    title={
-                      windowState === 'maximized'
-                        ? 'Restore Down (Kembalikan ukuran normal)'
-                        : 'Maximize (Layar Penuh)'
-                    }
-                    aria-label={windowState === 'maximized' ? 'Restore Down' : 'Maximize'}
-                  >
-                    {windowState === 'maximized' ? (
-                      <Copy className="w-3.5 h-3.5" />
-                    ) : (
-                      <Square className="w-3.5 h-3.5" />
-                    )}
-                  </button>
+                  {showWindowControls && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={(e) =>
+                          guardFeature('mic_settings_window_controls', () => handleMinimizeWindow(e))
+                        }
+                        className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-white rounded-md transition-colors"
+                        title="Minimize (Perkecil ke sudut bawah)"
+                        aria-label="Minimize"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) =>
+                          guardFeature('mic_settings_window_controls', () => handleToggleMaximizeWindow(e))
+                        }
+                        className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-white rounded-md transition-colors"
+                        title={
+                          windowState === 'maximized'
+                            ? 'Restore Down (Kembalikan ukuran normal)'
+                            : 'Maximize (Layar Penuh)'
+                        }
+                        aria-label={windowState === 'maximized' ? 'Restore Down' : 'Maximize'}
+                      >
+                        {windowState === 'maximized' ? (
+                          <Copy className="w-3.5 h-3.5" />
+                        ) : (
+                          <Square className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={onClose}
@@ -714,55 +807,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Tab Navigation Switcher */}
         <div className="flex items-center px-4 sm:px-6 pt-2.5 pb-2 border-b border-slate-200 bg-slate-100/60 gap-1.5 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setActiveTab('rules')}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
-              activeTab === 'rules'
-                ? 'bg-slate-900 text-white shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-            }`}
-          >
-            <Percent className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Aturan & % Cashback</span>
-          </button>
+          {hasRulesTab && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('rules')}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                activeTab === 'rules'
+                  ? 'bg-slate-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
+            >
+              <Percent className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Aturan & % Cashback</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('company')}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
-              activeTab === 'company'
-                ? 'bg-emerald-600 text-white shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-            }`}
-          >
-            <Building2 className="w-3.5 h-3.5" />
-            <span>Profil Perusahaan / Toko</span>
-          </button>
+          {hasCompanyTab && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('company')}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                activeTab === 'company'
+                  ? 'bg-emerald-600 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              <span>Profil Perusahaan / Toko</span>
+              {isPremiumLocked('med_settings_company_profile') && (
+                <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              )}
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('database')}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
-              activeTab === 'database'
-                ? 'bg-slate-900 text-white shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-            }`}
-          >
-            <Database className="w-3.5 h-3.5 text-blue-400" />
-            <span>Cloud & Cadangan</span>
-          </button>
+          {hasDatabaseTab && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('database')}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                activeTab === 'database'
+                  ? 'bg-slate-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
+            >
+              <Database className="w-3.5 h-3.5 text-blue-400" />
+              <span>Cloud & Cadangan</span>
+            </button>
+          )}
         </div>
 
         {/* Content Form */}
         <form onSubmit={handleSubmit} className="p-3.5 sm:p-6 overflow-y-auto space-y-4 sm:space-y-5 flex-1 text-xs">
-          
+          {!hasRulesTab && !hasCompanyTab && !hasDatabaseTab && (
+            <div className="p-8 text-center text-slate-500 border border-dashed border-slate-200 rounded-xl">
+              Seluruh sub-fitur pengaturan sedang dinonaktifkan oleh Developer.
+            </div>
+          )}
+
           {/* TAB 1: ATURAN CASHBACK */}
-          {activeTab === 'rules' && (
+          {activeTab === 'rules' && hasRulesTab && (
             <div className="space-y-4 sm:space-y-5">
               
               {/* User Guide & Printable Book Card Banner */}
-              {(onOpenGuide || onOpenPrintableBook) && (
+              {(showGuide || showBook) && (
                 <div className="p-3.5 sm:p-4 rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-teal-50 to-slate-50 flex flex-col gap-3 shadow-2xs">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-start sm:items-center gap-3">
@@ -788,7 +895,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {onOpenPrintableBook && (
+                      {showBook && onOpenPrintableBook && (
                         <button
                           type="button"
                           onClick={onOpenPrintableBook}
@@ -796,9 +903,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         >
                           <Printer className="w-3.5 h-3.5 text-emerald-400" />
                           <span>Cetak / Export PDF</span>
+                          {isPremiumLocked('med_printable_guide_book') && (
+                            <Crown className="w-3 h-3 text-amber-400 shrink-0" />
+                          )}
                         </button>
                       )}
-                      {onOpenGuide && (
+                      {showGuide && onOpenGuide && (
                         <button
                           type="button"
                           onClick={onOpenGuide}
@@ -806,6 +916,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         >
                           <BookOpen className="w-3.5 h-3.5 text-emerald-600" />
                           <span>Panduan Cepat</span>
+                          {isPremiumLocked('med_interactive_guide') && (
+                            <Crown className="w-3 h-3 text-amber-600 shrink-0" />
+                          )}
                         </button>
                       )}
                     </div>
@@ -814,7 +927,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
 
               {/* Navigation Position Layout Picker */}
-              {onChangeNavPosition && navPosition && (
+              {showNavLayout && onChangeNavPosition && navPosition && (
+                isPremiumLocked('med_settings_nav_layout') ? (
+                  renderSettingsPremiumCard(
+                    'med_settings_nav_layout',
+                    'Ubah Tata Letak Navigasi (Sidebar / Atas / Bawah)',
+                    'Aktifkan lisensi untuk memindahkan posisi menu navigasi aplikasi.'
+                  )
+                ) : (
                 <div>
                   <label className="block font-semibold text-slate-700 mb-2">
                     Tata Letak Posisi Navigasi (Slidebar / Bar Navigasi)
@@ -878,10 +998,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   </div>
                 </div>
+                )
               )}
 
               {/* Visual Theme Picker (Semua Tema Berbasis 3D) */}
-              {onChangeAppTheme && (
+              {showThemes && onChangeAppTheme && (
+                isPremiumLocked('med_settings_themes') ? (
+                  renderSettingsPremiumCard(
+                    'med_settings_themes',
+                    '10 Pilihan Tema Visual 3D',
+                    'Aktifkan lisensi untuk membuka seluruh pilihan tema tampilan 3D.'
+                  )
+                ) : (
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <label className="block font-semibold text-slate-700 flex items-center gap-1.5">
@@ -1294,10 +1422,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   </div>
                 </div>
+                )
               )}
 
               {/* Live Clock Style Picker (Minimalist & Unik) */}
-              {onChangeClockStyle && (
+              {showClocks && onChangeClockStyle && (
+                isPremiumLocked('med_settings_clock_styles') ? (
+                  renderSettingsPremiumCard(
+                    'med_settings_clock_styles',
+                    '6 Pilihan Gaya Jam Kronometer',
+                    'Aktifkan lisensi untuk mengganti desain tampilan jam langsung aplikasi.'
+                  )
+                ) : (
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <label className="block font-semibold text-slate-700 flex items-center gap-1.5">
@@ -1530,8 +1666,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   </div>
                 </div>
+                )
               )}
 
+              {/* Cashback Rules Section */}
+              {showCashbackRules && (
+                isPremiumLocked('med_settings_cashback_rules') ? (
+                  renderSettingsPremiumCard(
+                    'med_settings_cashback_rules',
+                    'Aturan Persentase, Tiered, Min/Max & Simulator',
+                    'Aktifkan lisensi untuk mengubah skema perhitungan cashback, pembulatan, dan syarat parsel.'
+                  )
+                ) : (
+                <>
               {/* Mode Selection */}
               <div>
                 <label className="block font-semibold text-slate-700 mb-2">
@@ -1991,11 +2138,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
+                </>
+                )
+              )}
+
             </div>
           )}
 
           {/* TAB 2: PROFIL PERUSAHAAN (KOP SURAT & TANDA TERIMA) */}
-          {activeTab === 'company' && (
+          {activeTab === 'company' && hasCompanyTab && (
+            isPremiumLocked('med_settings_company_profile') ? (
+              renderSettingsPremiumCard(
+                'med_settings_company_profile',
+                'Profil Perusahaan, Logo & Rekening Resmi',
+                'Aktifkan lisensi untuk mengubah logo usaha, nama toko, dan kop surat tanda terima.'
+              )
+            ) : (
             <div className="space-y-4">
               
               <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl text-emerald-900">
@@ -2302,13 +2460,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
             </div>
+            )
           )}
 
           {/* TAB 3: CLOUD & DATABASE & BACKUP */}
-          {activeTab === 'database' && (
+          {activeTab === 'database' && hasDatabaseTab && (
             <div className="space-y-4">
               
               {/* Cloud Sync Status */}
+              {showCloudSync && (
+                isPremiumLocked('med_settings_cloud_sync') ? (
+                  renderSettingsPremiumCard(
+                    'med_settings_cloud_sync',
+                    'Sinkronisasi Paksa Database Firebase Cloud',
+                    'Aktifkan lisensi untuk memantau status detail & sinkronisasi paksa database cloud.'
+                  )
+                ) : (
               <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -2375,8 +2542,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 )}
               </div>
+                )
+              )}
 
               {/* Install PWA Section */}
+              {showPwa && (
+                isPremiumLocked('mic_pwa_install') ? (
+                  renderSettingsPremiumCard(
+                    'mic_pwa_install',
+                    'Instal Aplikasi ke Perangkat (PWA)',
+                    'Aktifkan lisensi untuk memasang aplikasi ke layar utama HP atau Desktop.'
+                  )
+                ) : (
               <div className="p-4 rounded-xl border border-emerald-300 bg-emerald-50/50 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -2411,8 +2588,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </span>
                 </div>
               </div>
+                )
+              )}
 
               {/* Backup & Restore Data */}
+              {showBackupRestore && (
+                isPremiumLocked('med_settings_backup_restore') ? (
+                  renderSettingsPremiumCard(
+                    'med_settings_backup_restore',
+                    'Cadangkan (.JSON) & Pulihkan Data Backup',
+                    'Aktifkan lisensi untuk mengunduh atau memulihkan file cadangan database.'
+                  )
+                ) : (
               <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/50 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -2472,8 +2659,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </span>
                 </div>
               </div>
+                )
+              )}
 
               {/* Danger Zone: Total Wipe */}
+              {showDangerZone && (
+                isPremiumLocked('med_settings_danger_zone') ? (
+                  renderSettingsPremiumCard(
+                    'med_settings_danger_zone',
+                    'Zona Bahaya: Hapus SEMUA Data Permanen',
+                    'Fitur pembersihan database permanen dikunci sebagai fitur premium.'
+                  )
+                ) : (
               <div className="p-4 rounded-xl border border-red-200 bg-red-50/50 space-y-2.5">
                 <div className="flex items-center gap-2 text-red-700">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -2498,8 +2695,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
               </div>
+                )
+              )}
 
               {/* Discreet / Collapsible Secret Admin PIN Configuration */}
+              {showAdminPinSection && (
+                isPremiumLocked('med_admin_role') ? (
+                  renderSettingsPremiumCard(
+                    'med_admin_role',
+                    'Keamanan PIN Akses Mode Admin',
+                    'Aktifkan lisensi untuk mengonfigurasi PIN keamanan Mode Admin.'
+                  )
+                ) : (
               <div className="pt-2">
                 <button
                   type="button"
@@ -2603,6 +2810,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 )}
               </div>
+                )
+              )}
 
             </div>
           )}

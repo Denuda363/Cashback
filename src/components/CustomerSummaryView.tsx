@@ -26,11 +26,13 @@ import {
   Eye,
   Pencil,
   RotateCcw,
-  X
+  X,
+  Crown
 } from 'lucide-react';
 import { CustomerSummary, Invoice, CustomerBenefitType, CompanyProfile } from '../types/cashback';
 import { formatRupiah, getBenefitLabel, getBenefitBadgeClasses } from '../utils/cashbackCalculator';
 import { aggregateCustomerSummaries, normalizeCustomerName, formatInputTimestamp } from '../utils/storage';
+import { useFeatureGate } from '../context/FeatureGateContext';
 import { ConfirmDialog } from './ConfirmDialog';
 import { OfficialReceiptModal } from './OfficialReceiptModal';
 import { PaginationBar } from './PaginationBar';
@@ -70,6 +72,7 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
   isReadOnly = false,
   isSuperUser = false,
 }) => {
+  const { isVisible, isPremiumLocked, guardFeature } = useFeatureGate();
   const [search, setSearch] = useState('');
   const [tierFilter, setTierFilter] = useState<'all' | 'Platinum' | 'Gold' | 'Silver' | 'Bronze'>('all');
   const [parcelFilter, setParcelFilter] = useState<'all' | 'parcel' | 'non_parcel'>('all');
@@ -487,27 +490,30 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
             </button>
 
             {/* Salin Rekap Teks */}
-            <button
-              onClick={handleCopyAllRecap}
-              disabled={filtered.length === 0}
-              className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              title="Salin data pertiap konsumen dalam format teks (Dr Santi, Dr Sany...)"
-            >
-              {copiedAll ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  <span className="text-emerald-700 font-bold">Tersalin!</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Salin Rekap Teks</span>
-                </>
-              )}
-            </button>
+            {isVisible('mic_copy_summary') && (
+              <button
+                onClick={() => guardFeature('mic_copy_summary', () => { void handleCopyAllRecap(); })}
+                disabled={filtered.length === 0}
+                className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                title="Salin data pertiap konsumen dalam format teks (Dr Santi, Dr Sany...)"
+              >
+                {copiedAll ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <span className="text-emerald-700 font-bold">Tersalin!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Salin Rekap Teks</span>
+                    {isPremiumLocked('mic_copy_summary') && <Crown className="w-3.5 h-3.5 text-amber-600" />}
+                  </>
+                )}
+              </button>
+            )}
 
             {/* Export Excel */}
-            {!isReadOnly && onExportExcel && (
+            {!isReadOnly && onExportExcel && isVisible('med_export_excel') && (
               <button
                 onClick={onExportExcel}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-lg shadow-2xs transition-colors shrink-0"
@@ -515,6 +521,7 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
               >
                 <Download className="w-3.5 h-3.5 text-emerald-700" />
                 <span>Export Excel</span>
+                {isPremiumLocked('med_export_excel') && <Crown className="w-3.5 h-3.5 text-amber-600" />}
               </button>
             )}
 
@@ -751,10 +758,11 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
                           })()}
 
                           {/* Quick Benefit Package Setting */}
-                          {!isReadOnly && onSetCustomerBenefit && !isExcluded && (
+                          {!isReadOnly && onSetCustomerBenefit && !isExcluded && isVisible('med_customer_benefit_override') && (
                             <div className="flex items-center gap-1.5 mt-2 flex-wrap">
-                              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-sans">
+                              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-sans inline-flex items-center gap-1">
                                 Atur Hak Diterima:
+                                {isPremiumLocked('med_customer_benefit_override') && <Crown className="w-3 h-3 text-amber-600" />}
                               </span>
                               <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
                                 <button
@@ -803,18 +811,21 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
                       <div className="flex items-center gap-1.5 self-start sm:self-auto flex-wrap">
                         
                         {/* Official Receipt Print Button */}
-                        <button
-                          type="button"
-                          onClick={() => setViewingReceiptCustomer(cust)}
-                          className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors shadow-2xs"
-                          title="Cetak Tanda Terima Resmi Serah Terima Cashback & Parsel (PDF/Print)"
-                        >
-                          <Printer className="w-3.5 h-3.5 text-blue-600" />
-                          <span>Tanda Terima Resmi</span>
-                        </button>
+                        {isVisible('med_official_receipt') && (
+                          <button
+                            type="button"
+                            onClick={() => guardFeature('med_official_receipt', () => setViewingReceiptCustomer(cust))}
+                            className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors shadow-2xs"
+                            title="Cetak Tanda Terima Resmi Serah Terima Cashback & Parsel (PDF/Print)"
+                          >
+                            <Printer className="w-3.5 h-3.5 text-blue-600" />
+                            <span>Tanda Terima Resmi</span>
+                            {isPremiumLocked('med_official_receipt') && <Crown className="w-3.5 h-3.5 text-amber-600" />}
+                          </button>
+                        )}
 
                         {/* Coret / Pulihkan Toggle Button */}
-                        {!isReadOnly && onToggleExcludeCustomer && (
+                        {!isReadOnly && onToggleExcludeCustomer && isVisible('med_customer_exclude') && (
                           isExcluded ? (
                             <button
                               type="button"
@@ -824,16 +835,18 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
                             >
                               <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
                               <span>Pulihkan Konsumen</span>
+                              {isPremiumLocked('med_customer_exclude') && <Crown className="w-3.5 h-3.5 text-amber-600" />}
                             </button>
                           ) : (
                             <button
                               type="button"
-                              onClick={() => setCustomerToExclude(cust.customerName)}
+                              onClick={() => guardFeature('med_customer_exclude', () => setCustomerToExclude(cust.customerName))}
                               className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors"
                               title="Coret konsumen ini dari daftar penerima cashback"
                             >
                               <UserX className="w-3.5 h-3.5 text-rose-600" />
                               <span>Coret dari Penerima</span>
+                              {isPremiumLocked('med_customer_exclude') && <Crown className="w-3.5 h-3.5 text-amber-600" />}
                             </button>
                           )
                         )}
@@ -852,13 +865,16 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
                           {isExpanded ? <ChevronUp className="w-3.5 h-3.5 ml-0.5" /> : <ChevronDown className="w-3.5 h-3.5 ml-0.5" />}
                         </button>
 
-                        <button
-                          onClick={(e) => handleCopyCustomer(cust, globalIdx, e)}
-                          className="p-1.5 text-purple-700 hover:text-purple-900 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-lg transition-colors"
-                          title="Salin data teks konsumen ini"
-                        >
-                          {isCopied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-                        </button>
+                        {isVisible('mic_copy_summary') && (
+                          <button
+                            onClick={(e) => guardFeature('mic_copy_summary', () => { void handleCopyCustomer(cust, globalIdx, e); })}
+                            className="p-1.5 text-purple-700 hover:text-purple-900 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-lg transition-colors inline-flex items-center gap-0.5"
+                            title="Salin data teks konsumen ini"
+                          >
+                            {isCopied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                            {isPremiumLocked('mic_copy_summary') && <Crown className="w-3 h-3 text-amber-600" />}
+                          </button>
+                        )}
 
                         <button
                           onClick={(e) => handleContactWhatsApp(cust, globalIdx, e)}
@@ -876,7 +892,7 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
                           <Receipt className="w-4 h-4" />
                         </button>
 
-                        {!isReadOnly && onOpenCustomerDisbursement && !isExcluded && unclaimed > 0 && (
+                        {!isReadOnly && onOpenCustomerDisbursement && !isExcluded && unclaimed > 0 && isVisible('med_disbursement_process') && (
                           <button
                             onClick={() => onOpenCustomerDisbursement(cust)}
                             className="flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-2xs transition-colors shrink-0"
@@ -884,6 +900,7 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>Cairkan ({formatRupiah(unclaimed)})</span>
+                            {isPremiumLocked('med_disbursement_process') && <Crown className="w-3 h-3 text-amber-200" />}
                           </button>
                         )}
                       </div>
@@ -930,15 +947,16 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
                               )}
                             </div>
 
-                            {!isReadOnly && !isExcluded && cust.benefitType !== 'parcel_only' && onSetCustomerCashback && (
+                            {!isReadOnly && !isExcluded && cust.benefitType !== 'parcel_only' && onSetCustomerCashback && isVisible('med_customer_cashback_edit') && (
                               <button
                                 type="button"
-                                onClick={() => openEditCashbackModal(cust)}
+                                onClick={() => guardFeature('med_customer_cashback_edit', () => openEditCashbackModal(cust))}
                                 className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded transition-colors shrink-0"
                                 title="Edit atau bulatkan nominal Total Cashback konsumen ini secara manual"
                               >
                                 <Pencil className="w-2.5 h-2.5" />
                                 <span>Edit</span>
+                                {isPremiumLocked('med_customer_cashback_edit') && <Crown className="w-2.5 h-2.5 text-amber-600" />}
                               </button>
                             )}
                           </div>
@@ -1203,15 +1221,16 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
                                   </div>
                                 )}
                               </div>
-                              {!isReadOnly && !isExcluded && cust.benefitType !== 'parcel_only' && onSetCustomerCashback && (
+                              {!isReadOnly && !isExcluded && cust.benefitType !== 'parcel_only' && onSetCustomerCashback && isVisible('med_customer_cashback_edit') && (
                                 <button
                                   type="button"
-                                  onClick={() => openEditCashbackModal(cust)}
-                                  className="p-1 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded transition-colors shrink-0"
+                                  onClick={() => guardFeature('med_customer_cashback_edit', () => openEditCashbackModal(cust))}
+                                  className="p-1 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded transition-colors shrink-0 inline-flex items-center gap-0.5"
                                   title="Edit / bulatkan Total Cashback manual"
                                   aria-label={`Edit total cashback ${cust.customerName}`}
                                 >
                                   <Pencil className="w-3 h-3" />
+                                  {isPremiumLocked('med_customer_cashback_edit') && <Crown className="w-2.5 h-2.5 text-amber-600" />}
                                 </button>
                               )}
                             </div>
@@ -1219,17 +1238,29 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
                           
                           {/* Paket Diterima (Dropdown / Badge) */}
                           <td className="py-3 px-3 text-center">
-                            {!isReadOnly && onSetCustomerBenefit && !isExcluded ? (
-                              <select
-                                value={cust.benefitType || 'cashback_only'}
-                                onChange={(e) => onSetCustomerBenefit(cust.customerName, e.target.value as CustomerBenefitType)}
-                                className="text-[11px] font-bold py-1 px-2 rounded-lg border border-slate-200 bg-slate-50 hover:border-slate-300 focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-slate-900 cursor-pointer shadow-2xs"
-                                title="Atur apakah konsumen ini dapat Cashback + Parsel, Cashback, atau Parcel"
-                              >
-                                <option value="cashback_parcel">🎁💰 Cashback + Parsel</option>
-                                <option value="cashback_only">💰 Cashback</option>
-                                <option value="parcel_only">🎁 Parcel</option>
-                              </select>
+                            {!isReadOnly && onSetCustomerBenefit && !isExcluded && isVisible('med_customer_benefit_override') ? (
+                              isPremiumLocked('med_customer_benefit_override') ? (
+                                <button
+                                  type="button"
+                                  onClick={() => guardFeature('med_customer_benefit_override')}
+                                  className="text-[10px] font-bold py-1 px-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 inline-flex items-center gap-1"
+                                  title="Fitur Ubah Paket (Premium)"
+                                >
+                                  <span>{getBenefitLabel(cust.benefitType)}</span>
+                                  <Crown className="w-3 h-3 text-amber-600" />
+                                </button>
+                              ) : (
+                                <select
+                                  value={cust.benefitType || 'cashback_only'}
+                                  onChange={(e) => onSetCustomerBenefit(cust.customerName, e.target.value as CustomerBenefitType)}
+                                  className="text-[11px] font-bold py-1 px-2 rounded-lg border border-slate-200 bg-slate-50 hover:border-slate-300 focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-slate-900 cursor-pointer shadow-2xs"
+                                  title="Atur apakah konsumen ini dapat Cashback + Parsel, Cashback, atau Parcel"
+                                >
+                                  <option value="cashback_parcel">🎁💰 Cashback + Parsel</option>
+                                  <option value="cashback_only">💰 Cashback</option>
+                                  <option value="parcel_only">🎁 Parcel</option>
+                                </select>
+                              )
                             ) : (
                               (() => {
                                 const bClasses = getBenefitBadgeClasses(cust.benefitType);
@@ -1284,40 +1315,48 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
                             <div className="flex items-center justify-center gap-1">
                               
                               {/* Official Receipt Button */}
-                              <button
-                                onClick={() => setViewingReceiptCustomer(cust)}
-                                title="Cetak Tanda Terima Resmi Serah Terima (PDF/Print)"
-                                className="p-1.5 text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors border border-blue-200 shadow-2xs"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                              </button>
+                              {isVisible('med_official_receipt') && (
+                                <button
+                                  onClick={() => guardFeature('med_official_receipt', () => setViewingReceiptCustomer(cust))}
+                                  title="Cetak Tanda Terima Resmi Serah Terima (PDF/Print)"
+                                  className="p-1.5 text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors border border-blue-200 shadow-2xs inline-flex items-center gap-0.5"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  {isPremiumLocked('med_official_receipt') && <Crown className="w-2.5 h-2.5 text-amber-600" />}
+                                </button>
+                              )}
 
-                              {!isReadOnly && onToggleExcludeCustomer && (
+                              {!isReadOnly && onToggleExcludeCustomer && isVisible('med_customer_exclude') && (
                                 isExcluded ? (
                                   <button
                                     onClick={() => onToggleExcludeCustomer(cust.customerName)}
                                     title="Pulihkan hak cashback"
-                                    className="p-1.5 text-emerald-800 hover:bg-emerald-100 bg-emerald-50 rounded-lg transition-colors border border-emerald-300"
+                                    className="p-1.5 text-emerald-800 hover:bg-emerald-100 bg-emerald-50 rounded-lg transition-colors border border-emerald-300 inline-flex items-center gap-0.5"
                                   >
                                     <UserCheck className="w-3.5 h-3.5" />
+                                    {isPremiumLocked('med_customer_exclude') && <Crown className="w-2.5 h-2.5 text-amber-600" />}
                                   </button>
                                 ) : (
                                   <button
-                                    onClick={() => setCustomerToExclude(cust.customerName)}
+                                    onClick={() => guardFeature('med_customer_exclude', () => setCustomerToExclude(cust.customerName))}
                                     title="Coret konsumen dari penerima cashback"
-                                    className="p-1.5 text-rose-700 hover:bg-rose-100 bg-rose-50 rounded-lg transition-colors border border-rose-200"
+                                    className="p-1.5 text-rose-700 hover:bg-rose-100 bg-rose-50 rounded-lg transition-colors border border-rose-200 inline-flex items-center gap-0.5"
                                   >
                                     <UserX className="w-3.5 h-3.5" />
+                                    {isPremiumLocked('med_customer_exclude') && <Crown className="w-2.5 h-2.5 text-amber-600" />}
                                   </button>
                                 )
                               )}
-                              <button
-                                onClick={(e) => handleCopyCustomer(cust, globalIdx, e)}
-                                title="Salin data teks"
-                                className="p-1.5 text-purple-700 hover:text-purple-900 bg-purple-50 hover:bg-purple-100 rounded-lg transition-colors border border-purple-200"
-                              >
-                                <Copy className="w-3.5 h-3.5" />
-                              </button>
+                              {isVisible('mic_copy_summary') && (
+                                <button
+                                  onClick={(e) => guardFeature('mic_copy_summary', () => { void handleCopyCustomer(cust, globalIdx, e); })}
+                                  title="Salin data teks"
+                                  className="p-1.5 text-purple-700 hover:text-purple-900 bg-purple-50 hover:bg-purple-100 rounded-lg transition-colors border border-purple-200 inline-flex items-center gap-0.5"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                  {isPremiumLocked('mic_copy_summary') && <Crown className="w-2.5 h-2.5 text-amber-600" />}
+                                </button>
+                              )}
                               <button
                                 onClick={(e) => handleContactWhatsApp(cust, globalIdx, e)}
                                 title="Kirim via WhatsApp"

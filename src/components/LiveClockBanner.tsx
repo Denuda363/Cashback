@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CalendarCheck2, MoonStar, Sun, Sunrise, Sunset } from 'lucide-react';
+import { CalendarCheck2, Crown, MoonStar, Sun, Sunrise, Sunset } from 'lucide-react';
 import { ClockStyle } from '../types/cashback';
+import { useFeatureGate } from '../context/FeatureGateContext';
 
 interface LiveClockBannerProps {
   clockStyle?: ClockStyle;
@@ -56,6 +57,7 @@ export const LiveClockBanner: React.FC<LiveClockBannerProps> = ({
   isTodayFilterActive = false,
   onToggleTodayFilter,
 }) => {
+  const { isVisible, isPremiumLocked, guardFeature } = useFeatureGate();
   const [now, setNow] = useState<Date>(() => new Date());
   const [is24Hour, setIs24Hour] = useState<boolean>(() => {
     try {
@@ -544,21 +546,27 @@ export const LiveClockBanner: React.FC<LiveClockBannerProps> = ({
             {is24Hour ? '24J' : '12J'}
           </button>
 
-          {onToggleTodayFilter && (
+          {onToggleTodayFilter && isVisible('mic_today_filter') && (
             <button
               type="button"
-              onClick={onToggleTodayFilter}
+              onClick={() => guardFeature('mic_today_filter', onToggleTodayFilter)}
               title={
-                isTodayFilterActive
-                  ? 'Tampilkan semua tanggal'
-                  : 'Filter data transaksi hari ini'
+                isPremiumLocked('mic_today_filter')
+                  ? 'Filter Hari Ini (Fitur Premium)'
+                  : isTodayFilterActive
+                    ? 'Tampilkan semua tanggal'
+                    : 'Filter data transaksi hari ini'
               }
               aria-label={isTodayFilterActive ? 'Nonaktifkan filter hari ini' : 'Filter transaksi hari ini'}
               className={`h-7 px-2 sm:px-2.5 flex items-center gap-1 rounded-lg border text-[10px] sm:text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isTodayFilterActive ? todayBtnActiveCls : todayBtnInactiveCls
               }`}
             >
-              <CalendarCheck2 className="w-3.5 h-3.5 shrink-0" />
+              {isPremiumLocked('mic_today_filter') ? (
+                <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              ) : (
+                <CalendarCheck2 className="w-3.5 h-3.5 shrink-0" />
+              )}
               <span className="hidden sm:inline">{isTodayFilterActive ? 'Hari Ini ✓' : 'Hari Ini'}</span>
             </button>
           )}

@@ -26,6 +26,7 @@ import {
   Smartphone,
   Wifi,
   WifiOff,
+  Crown,
 } from 'lucide-react';
 import {
   DeviceNotificationPermissionStatus,
@@ -34,6 +35,7 @@ import {
 } from '../types/cashback';
 import { formatRupiah } from '../utils/cashbackCalculator';
 import { formatNotificationTime } from '../utils/notifications';
+import { useFeatureGate } from '../context/FeatureGateContext';
 
 interface NotificationCenterModalProps {
   isOpen: boolean;
@@ -190,6 +192,9 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   const [filterMode, setFilterMode] = useState<'all' | 'unread'>('all');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [isRequestingPermission, setIsRequestingPermission] = useState(false);
+  const { isVisible, isPremiumLocked, openPremiumModal } = useFeatureGate();
+  const showDeviceNotifBanner = isVisible('med_device_os_notifications');
+  const isDeviceNotifPremiumLocked = isPremiumLocked('med_device_os_notifications');
 
   const readSet = useMemo(() => new Set(readIds), [readIds]);
 
@@ -278,94 +283,119 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
         </div>
 
         {/* Device / OS System Notification Control Banner */}
-        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 shrink-0">
-          {devicePermission === 'granted' ? (
-            <div className="flex items-center justify-between gap-2">
+        {showDeviceNotifBanner && (
+          isDeviceNotifPremiumLocked ? (
+            <div className="px-4 py-2.5 bg-amber-50/80 border-b border-amber-200 flex items-center justify-between gap-2.5 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
-                {deviceNotifEnabled ? (
-                  <BellRing className="w-4 h-4 text-emerald-600 shrink-0" />
-                ) : (
-                  <BellOff className="w-4 h-4 text-slate-400 shrink-0" />
-                )}
+                <Crown className="w-4 h-4 text-amber-600 shrink-0" />
                 <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-800 truncate">
-                    {deviceNotifEnabled
-                      ? 'Notifikasi Sistem Perangkat Aktif'
-                      : 'Notifikasi Perangkat Dijeda'}
+                  <div className="text-xs font-bold text-amber-950 truncate">
+                    Notifikasi Sistem Perangkat (Fitur Premium)
                   </div>
-                  <div className="text-[10px] text-slate-500 truncate">
-                    {deviceNotifEnabled
-                      ? 'Alert muncul di layar HP/Desktop tiap ada transaksi'
-                      : 'Aktifkan untuk menerima popup sistem perangkat'}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                {deviceNotifEnabled && (
-                  <button
-                    type="button"
-                    onClick={() => void onTestDeviceNotification()}
-                    className="px-2 py-1 text-[10px] font-bold rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors flex items-center gap-1"
-                    title="Kirim contoh notifikasi ke perangkat"
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    Tes
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onToggleDeviceNotifEnabled(!deviceNotifEnabled)}
-                  className={`px-2.5 py-1 text-[10px] font-bold rounded-lg border transition-colors ${
-                    deviceNotifEnabled
-                      ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
-                      : 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
-                  }`}
-                >
-                  {deviceNotifEnabled ? 'Matikan' : 'Aktifkan'}
-                </button>
-              </div>
-            </div>
-          ) : devicePermission === 'default' ? (
-            <div className="flex items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 min-w-0">
-                <Bell className="w-4 h-4 text-amber-600 shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-800">
-                    Notifikasi Sistem Perangkat
-                  </div>
-                  <div className="text-[10px] text-slate-600 leading-tight">
-                    Izinkan agar transaksi baru muncul di notifikasi HP/Desktop Anda
+                  <div className="text-[10px] text-amber-800 truncate">
+                    Aktifkan lisensi untuk popup notifikasi asli di HP &amp; Desktop
                   </div>
                 </div>
               </div>
               <button
                 type="button"
-                disabled={isRequestingPermission}
-                onClick={handleRequestDevicePermission}
-                className="px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white shadow-xs shrink-0 transition-colors"
+                onClick={() => openPremiumModal('med_device_os_notifications')}
+                className="px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-amber-500 hover:bg-amber-600 text-white shrink-0 transition-colors"
               >
-                {isRequestingPermission ? 'Meminta...' : 'Aktifkan'}
+                Aktivasi
               </button>
             </div>
-          ) : devicePermission === 'denied' ? (
-            <div className="flex items-start gap-2 text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-2">
-              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-bold">Izin notifikasi perangkat diblokir browser.</span>{' '}
-                Klik ikon gembok / pengaturan situs di address bar lalu ubah Notifikasi ke{' '}
-                <strong>Izinkan</strong>.
-              </div>
-            </div>
           ) : (
-            <div className="flex items-center gap-2 text-[11px] text-slate-600">
-              <BellOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span>
-                Perangkat/iframe ini tidak mendukung Notifikasi OS langsung; semua riwayat tetap tercatat di sini.
-              </span>
+            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 shrink-0">
+              {devicePermission === 'granted' ? (
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {deviceNotifEnabled ? (
+                      <BellRing className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <BellOff className="w-4 h-4 text-slate-400 shrink-0" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-800 truncate">
+                        {deviceNotifEnabled
+                          ? 'Notifikasi Sistem Perangkat Aktif'
+                          : 'Notifikasi Perangkat Dijeda'}
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">
+                        {deviceNotifEnabled
+                          ? 'Alert muncul di layar HP/Desktop tiap ada transaksi'
+                          : 'Aktifkan untuk menerima popup sistem perangkat'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {deviceNotifEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => void onTestDeviceNotification()}
+                        className="px-2 py-1 text-[10px] font-bold rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors flex items-center gap-1"
+                        title="Kirim contoh notifikasi ke perangkat"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        Tes
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onToggleDeviceNotifEnabled(!deviceNotifEnabled)}
+                      className={`px-2.5 py-1 text-[10px] font-bold rounded-lg border transition-colors ${
+                        deviceNotifEnabled
+                          ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                          : 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                      }`}
+                    >
+                      {deviceNotifEnabled ? 'Matikan' : 'Aktifkan'}
+                    </button>
+                  </div>
+                </div>
+              ) : devicePermission === 'default' ? (
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Bell className="w-4 h-4 text-amber-600 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-800">
+                        Notifikasi Sistem Perangkat
+                      </div>
+                      <div className="text-[10px] text-slate-600 leading-tight">
+                        Izinkan agar transaksi baru muncul di notifikasi HP/Desktop Anda
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isRequestingPermission}
+                    onClick={handleRequestDevicePermission}
+                    className="px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white shadow-xs shrink-0 transition-colors"
+                  >
+                    {isRequestingPermission ? 'Meminta...' : 'Aktifkan'}
+                  </button>
+                </div>
+              ) : devicePermission === 'denied' ? (
+                <div className="flex items-start gap-2 text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold">Izin notifikasi perangkat diblokir browser.</span>{' '}
+                    Klik ikon gembok / pengaturan situs di address bar lalu ubah Notifikasi ke{' '}
+                    <strong>Izinkan</strong>.
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 text-[11px] text-slate-600">
+                  <BellOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>
+                    Perangkat/iframe ini tidak mendukung Notifikasi OS langsung; semua riwayat tetap tercatat di sini.
+                  </span>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          )
+        )}
 
         {/* Filter & Bulk Action Toolbar */}
         <div className="px-4 py-2.5 border-b border-slate-100 bg-white flex items-center justify-between gap-2 shrink-0">

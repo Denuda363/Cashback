@@ -1,5 +1,22 @@
 import { DEFAULT_SETTINGS } from '../data/initialData';
-import { ActiveTab, AppRole, AppTheme, CashbackSettings, ClockStyle, CustomerMaster, CustomerSummary, DisbursementCancelRequest, Invoice, NavPosition, CustomerBenefitType, TransactionNotification } from '../types/cashback';
+import {
+  ActiveTab,
+  AppRole,
+  AppTheme,
+  CashbackSettings,
+  ClockStyle,
+  CustomerMaster,
+  CustomerSummary,
+  DeveloperConfig,
+  DisbursementCancelRequest,
+  FeatureAccessStatus,
+  FeatureState,
+  Invoice,
+  NavPosition,
+  CustomerBenefitType,
+  RedeemedLicense,
+  TransactionNotification,
+} from '../types/cashback';
 
 const INVOICES_KEY = 'cashback_app_invoices_v2';
 const SETTINGS_KEY = 'cashback_app_settings_v2';
@@ -19,6 +36,9 @@ const NOTIF_READ_IDS_KEY = 'cashback_app_notif_read_ids_v1';
 const DEVICE_NOTIF_ENABLED_KEY = 'cashback_app_device_notif_enabled_v1';
 const DEVICE_ID_KEY = 'cashback_app_device_id_v1';
 const PENDING_NOTIFICATIONS_KEY = 'cashback_app_pending_notifs_v1';
+const DEVELOPER_CONFIG_KEY = 'cashback_app_developer_config_v1';
+const ACTIVE_LICENSE_KEY = 'cashback_app_active_license_v1';
+const DEVELOPER_SESSION_KEY = 'cashback_app_developer_session_v1';
 const SUPERUSER_ADMIN_PIN = '151219';
 
 const VALID_TABS: ActiveTab[] = [
@@ -1400,3 +1420,230 @@ export function downloadProofPhoto(
   triggerDownload(photoSrc, false);
 }
 
+// =========================================================================
+// Developer Mode, Granular Feature Control & Activation Licensing
+// =========================================================================
+
+export const DEFAULT_DEVELOPER_CONFIG: DeveloperConfig = {
+  username: 'Denuda',
+  password: '151219',
+  developerName: 'Denuda',
+  developerTitle: 'Developer & Pencipta Aplikasi',
+  developerWhatsapp: '',
+  purchaseInstructions:
+    'Silakan hubungi Developer Denuda untuk melakukan pembelian paket aktivasi resmi dan menerima kode lisensi pembuka fitur premium.',
+  featureStates: {},
+  packages: [
+    {
+      id: 'pkg-pro-full',
+      name: 'Paket Aktivasi Pro Lengkap',
+      code: 'DENUDA-PRO-2026',
+      description: 'Membuka seluruh fitur premium di aplikasi tanpa batas.',
+      price: 250000,
+      durationDays: null,
+      unlockAllPremium: true,
+      featureIds: [],
+      isActive: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+  ],
+  updatedAt: '2026-01-01T00:00:00.000Z',
+};
+
+export function mergeDeveloperConfig(raw?: Partial<DeveloperConfig> | null): DeveloperConfig {
+  if (!raw || typeof raw !== 'object') {
+    return DEFAULT_DEVELOPER_CONFIG;
+  }
+  return {
+    username: typeof raw.username === 'string' && raw.username.trim() ? raw.username.trim() : DEFAULT_DEVELOPER_CONFIG.username,
+    password: typeof raw.password === 'string' && raw.password.trim() ? raw.password.trim() : DEFAULT_DEVELOPER_CONFIG.password,
+    developerName: typeof raw.developerName === 'string' && raw.developerName.trim() ? raw.developerName.trim() : DEFAULT_DEVELOPER_CONFIG.developerName,
+    developerTitle: typeof raw.developerTitle === 'string' && raw.developerTitle.trim() ? raw.developerTitle.trim() : DEFAULT_DEVELOPER_CONFIG.developerTitle,
+    developerWhatsapp: typeof raw.developerWhatsapp === 'string' ? raw.developerWhatsapp.trim() : '',
+    purchaseInstructions:
+      typeof raw.purchaseInstructions === 'string' && raw.purchaseInstructions.trim()
+        ? raw.purchaseInstructions.trim()
+        : DEFAULT_DEVELOPER_CONFIG.purchaseInstructions,
+    featureStates:
+      raw.featureStates && typeof raw.featureStates === 'object'
+        ? { ...raw.featureStates }
+        : {},
+    packages: Array.isArray(raw.packages)
+      ? raw.packages
+      : DEFAULT_DEVELOPER_CONFIG.packages,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+  };
+}
+
+export function loadStoredDeveloperConfig(): DeveloperConfig {
+  try {
+    const raw = localStorage.getItem(DEVELOPER_CONFIG_KEY);
+    if (!raw) {
+      saveStoredDeveloperConfig(DEFAULT_DEVELOPER_CONFIG);
+      return DEFAULT_DEVELOPER_CONFIG;
+    }
+    return mergeDeveloperConfig(JSON.parse(raw));
+  } catch {
+    return DEFAULT_DEVELOPER_CONFIG;
+  }
+}
+
+export function saveStoredDeveloperConfig(config: DeveloperConfig): void {
+  try {
+    localStorage.setItem(DEVELOPER_CONFIG_KEY, JSON.stringify(config));
+  } catch (e) {
+    console.warn('Failed to cache developer config in localStorage:', e);
+  }
+}
+
+export function loadActiveRedeemedLicense(): RedeemedLicense | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_LICENSE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.code === 'string' && typeof parsed.packageId === 'string') {
+      return parsed as RedeemedLicense;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveRedeemedLicense(license: RedeemedLicense | null): void {
+  try {
+    if (!license) {
+      localStorage.removeItem(ACTIVE_LICENSE_KEY);
+    } else {
+      localStorage.setItem(ACTIVE_LICENSE_KEY, JSON.stringify(license));
+    }
+  } catch (e) {
+    console.warn('Failed to save active license to localStorage:', e);
+  }
+}
+
+export function loadDeveloperSessionActive(): boolean {
+  try {
+    return sessionStorage.getItem(DEVELOPER_SESSION_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveDeveloperSessionActive(active: boolean): void {
+  try {
+    if (active) {
+      sessionStorage.setItem(DEVELOPER_SESSION_KEY, 'true');
+    } else {
+      sessionStorage.removeItem(DEVELOPER_SESSION_KEY);
+    }
+  } catch {
+    // ignore sessionStorage error
+  }
+}
+
+export function verifyDeveloperLogin(
+  inputUsername: string,
+  inputPassword: string,
+  config: DeveloperConfig
+): boolean {
+  const cleanUser = (inputUsername || '').trim().toLowerCase();
+  const cleanPass = (inputPassword || '').trim();
+  const targetUser = (config.username || DEFAULT_DEVELOPER_CONFIG.username).trim().toLowerCase();
+  const targetPass = (config.password || DEFAULT_DEVELOPER_CONFIG.password).trim();
+  return cleanUser.length > 0 && cleanUser === targetUser && cleanPass === targetPass;
+}
+
+export function isLicenseValidForConfig(
+  license: RedeemedLicense | null,
+  config: DeveloperConfig
+): boolean {
+  if (!license) return false;
+  const matchedPkg = config.packages.find(
+    (p) =>
+      p.id === license.packageId ||
+      p.code.trim().toUpperCase() === license.code.trim().toUpperCase()
+  );
+  if (!matchedPkg || !matchedPkg.isActive) return false;
+  if (license.expiresAt) {
+    const expMs = new Date(license.expiresAt).getTime();
+    if (!Number.isNaN(expMs) && expMs < Date.now()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function isLicenseCoveringFeature(
+  featureId: string,
+  config: DeveloperConfig,
+  license: RedeemedLicense | null
+): boolean {
+  if (!isLicenseValidForConfig(license, config) || !license) return false;
+  const matchedPkg = config.packages.find(
+    (p) =>
+      p.id === license.packageId ||
+      p.code.trim().toUpperCase() === license.code.trim().toUpperCase()
+  );
+  if (!matchedPkg || !matchedPkg.isActive) return false;
+  return Boolean(matchedPkg.unlockAllPremium || matchedPkg.featureIds.includes(featureId));
+}
+
+export function getEffectiveFeatureState(
+  featureId: string,
+  config: DeveloperConfig
+): FeatureState {
+  return config.featureStates?.[featureId] || 'enabled';
+}
+
+export function checkFeatureAccess(
+  featureId: string,
+  config: DeveloperConfig,
+  license: RedeemedLicense | null,
+  bypassLocks = false
+): FeatureAccessStatus {
+  if (bypassLocks) return 'allowed';
+  const state = getEffectiveFeatureState(featureId, config);
+  if (state === 'disabled') return 'disabled';
+  if (state === 'premium') {
+    return isLicenseCoveringFeature(featureId, config, license) ? 'allowed' : 'locked_premium';
+  }
+  return 'allowed';
+}
+
+export function redeemActivationCode(
+  inputCode: string,
+  config: DeveloperConfig
+): { success: true; license: RedeemedLicense } | { success: false; error: string } {
+  const cleanCode = (inputCode || '').trim().toUpperCase();
+  if (!cleanCode) {
+    return { success: false, error: 'Masukkan kode aktivasi terlebih dahulu.' };
+  }
+  const matchedPkg = config.packages.find(
+    (p) => p.code.trim().toUpperCase() === cleanCode
+  );
+  if (!matchedPkg) {
+    return {
+      success: false,
+      error: 'Kode aktivasi tidak ditemukan. Pastikan kode sesuai dengan yang diberikan Developer.',
+    };
+  }
+  if (!matchedPkg.isActive) {
+    return {
+      success: false,
+      error: `Paket "${matchedPkg.name}" sedang dinonaktifkan oleh Developer.`,
+    };
+  }
+  const now = Date.now();
+  const license: RedeemedLicense = {
+    code: matchedPkg.code.trim().toUpperCase(),
+    packageId: matchedPkg.id,
+    packageName: matchedPkg.name,
+    activatedAt: new Date(now).toISOString(),
+    expiresAt:
+      matchedPkg.durationDays && matchedPkg.durationDays > 0
+        ? new Date(now + matchedPkg.durationDays * 24 * 60 * 60 * 1000).toISOString()
+        : null,
+  };
+  return { success: true, license };
+}

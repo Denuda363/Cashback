@@ -43,6 +43,14 @@ import {
   getDeviceLabel,
   loadPendingNotifications,
   savePendingNotifications,
+  loadStoredDeveloperConfig,
+  saveStoredDeveloperConfig,
+  loadActiveRedeemedLicense,
+  saveActiveRedeemedLicense,
+  loadDeveloperSessionActive,
+  saveDeveloperSessionActive,
+  checkFeatureAccess,
+  isLicenseValidForConfig,
   AppBackupData
 } from './utils/storage';
 import {
@@ -53,7 +61,27 @@ import {
 } from './utils/notifications';
 import { exportCashbackToExcel, exportTandaTerimaFormat } from './utils/excelExport';
 import { calculateCashback, formatRupiah, getBenefitLabel } from './utils/cashbackCalculator';
-import { ActiveTab, AppRole, AppTheme, ClaimStatus, ClockStyle, DeviceNotificationPermissionStatus, DisbursementCancelRequest, Invoice, CashbackSettings, CustomerMaster, CustomerSummary, NavPosition, CustomerBenefitType, TransactionNotification, TransactionNotificationType } from './types/cashback';
+import {
+  ActiveTab,
+  AppRole,
+  AppTheme,
+  ClaimStatus,
+  ClockStyle,
+  DeveloperConfig,
+  DeviceNotificationPermissionStatus,
+  DisbursementCancelRequest,
+  Invoice,
+  CashbackSettings,
+  CustomerMaster,
+  CustomerSummary,
+  NavPosition,
+  CustomerBenefitType,
+  RedeemedLicense,
+  TransactionNotification,
+  TransactionNotificationType,
+} from './types/cashback';
+import { FEATURE_BY_ID } from './data/featureRegistry';
+import { FeatureGateProvider } from './context/FeatureGateContext';
 import { SmartNavigation } from './components/SmartNavigation';
 import { DashboardAnalytics } from './components/DashboardAnalytics';
 import { Top10Leaderboard } from './components/Top10Leaderboard';
@@ -78,7 +106,11 @@ import { CashbackDisbursementRecords } from './components/CashbackDisbursementRe
 import { AdminPinModal } from './components/AdminPinModal';
 import { AdminCancelApprovalModal } from './components/CancelRequestModal';
 import { NotificationCenterModal } from './components/NotificationCenterModal';
-import { CheckCircle2, FileSpreadsheet, Upload, BookOpen, Info, Lock } from 'lucide-react';
+import { DeveloperLoginModal } from './components/DeveloperLoginModal';
+import { PremiumLockModal } from './components/PremiumLockModal';
+import { FeatureBlockedNotice } from './components/FeatureBlockedNotice';
+import { DeveloperConsolePage } from './components/DeveloperConsolePage';
+import { CheckCircle2, FileSpreadsheet, Upload, BookOpen, Info, Lock, Terminal, Crown, ShieldCheck } from 'lucide-react';
 import {
   testFirestoreConnection,
   ensureFirestoreTablesExist,
@@ -88,6 +120,7 @@ import {
   subscribeFirestoreSettings,
   subscribeFirestoreCancelRequests,
   subscribeFirestoreNotifications,
+  subscribeFirestoreDeveloperConfig,
   saveInvoiceToFirestore,
   deleteInvoiceFromFirestore,
   saveCustomerToFirestore,
@@ -95,6 +128,7 @@ import {
   saveSettingsToFirestore,
   saveCancelRequestToFirestore,
   saveNotificationToFirestore,
+  saveDeveloperConfigToFirestore,
   deleteNotificationFromFirestore,
   deleteAllNotificationsFromFirestore,
   batchUpdateInvoicesInFirestore,
@@ -116,6 +150,16 @@ const TAB_ORDER: ActiveTab[] = [
   'master_customers',
   'settings',
 ];
+
+const TAB_FEATURE_MAP: Record<ActiveTab, string> = {
+  dashboard: 'tab_dashboard',
+  top10: 'tab_top10',
+  invoices: 'tab_invoices',
+  payout_records: 'tab_payout_records',
+  customers: 'tab_customers',
+  master_customers: 'tab_master_customers',
+  settings: 'tab_settings',
+};
 
 export default function App() {
   const [invoices, setInvoices] = useState<Invoice[]>(() => loadStoredInvoices());
@@ -143,11 +187,25 @@ export default function App() {
   const [currentDeviceLabel] = useState<string>(() => getDeviceLabel());
   const [notifSyncError, setNotifSyncError] = useState<string | null>(null);
 
+  // Developer Mode & Feature Licensing State
+  const [developerConfig, setDeveloperConfig] = useState<DeveloperConfig>(() => loadStoredDeveloperConfig());
+  const [activeLicense, setActiveLicense] = useState<RedeemedLicense | null>(() => loadActiveRedeemedLicense());
+  const [isDeveloperLoggedIn, setIsDeveloperLoggedIn] = useState<boolean>(() => loadDeveloperSessionActive());
+  const [isDeveloperConsoleOpen, setIsDeveloperConsoleOpen] = useState<boolean>(() => loadDeveloperSessionActive());
+  const [developerBypassLocks, setDeveloperBypassLocks] = useState<boolean>(false);
+  const [isDeveloperLoginOpen, setIsDeveloperLoginOpen] = useState<boolean>(false);
+  const [isSavingDevConfig, setIsSavingDevConfig] = useState<boolean>(false);
+  const [premiumModalState, setPremiumModalState] = useState<{ isOpen: boolean; featureId?: string | null }>({
+    isOpen: false,
+    featureId: null,
+  });
+
   const initialNotifsLoadedRef = useRef<boolean>(false);
   const seenNotifIdsRef = useRef<Set<string>>(new Set(loadStoredNotifications().map((n) => n.id)));
   const locallyDispatchedNotifIdsRef = useRef<Set<string>>(new Set());
   const pendingNotifsRef = useRef<TransactionNotification[]>(loadPendingNotifications());
   const deviceNotifEnabledRef = useRef<boolean>(deviceNotifEnabled);
+  const isDeviceOsNotifAllowedRef = useRef<boolean>(true);
 
   useEffect(() => {
     deviceNotifEnabledRef.current = deviceNotifEnabled;
@@ -165,10 +223,42 @@ export default function App() {
     };
   }, []);
 
-  const effectiveIsSuperUser = appRole === 'admin' && isSuperUser;
+  const validActiveLicense = useMemo(
+    () => (isLicenseValidForConfig(activeLicense, developerConfig) ? activeLicense : null),
+    [activeLicense, developerConfig]
+  );
+  const devBypassActive = isDeveloperLoggedIn && developerBypassLocks;
+
+  const getFeatureAccess = (featureId: string) =>
+    checkFeatureAccess(featureId, developerConfig, validActiveLicense, devBypassActive);
+  const isFeatureVisible = (featureId: string) => getFeatureAccess(featureId) !== 'disabled';
+  const isFeatureAllowed = (featureId: string) => getFeatureAccess(featureId) === 'allowed';
+
+  useEffect(() => {
+    isDeviceOsNotifAllowedRef.current = isFeatureAllowed('med_device_os_notifications');
+  }, [developerConfig, validActiveLicense, devBypassActive]);
+
+  const effectiveIsSuperUser = appRole === 'admin' && isSuperUser && isFeatureAllowed('med_superuser');
   const isPetugasReadOnly = appRole !== 'admin';
-  const effectiveActiveTab: ActiveTab =
+
+  const preferredTab: ActiveTab =
     appRole !== 'admin' && activeTab === 'settings' ? 'payout_records' : activeTab;
+
+  const availableNonSettingsTabs = useMemo(
+    () =>
+      TAB_ORDER.filter(
+        (t) =>
+          t !== 'settings' &&
+          checkFeatureAccess(TAB_FEATURE_MAP[t], developerConfig, validActiveLicense, devBypassActive) !==
+            'disabled'
+      ),
+    [developerConfig, validActiveLicense, devBypassActive]
+  );
+
+  const effectiveActiveTab: ActiveTab =
+    getFeatureAccess(TAB_FEATURE_MAP[preferredTab]) !== 'disabled'
+      ? preferredTab
+      : availableNonSettingsTabs[0] || preferredTab;
 
   const prevTabRef = useRef<ActiveTab>(effectiveActiveTab);
   const [navTransition, setNavTransition] = useState<{
@@ -313,6 +403,14 @@ export default function App() {
       saveStoredCancelRequests(liveRequests);
     });
 
+    const unsubDeveloperConfig = subscribeFirestoreDeveloperConfig((liveConfig) => {
+      if (!isMounted) return;
+      if (liveConfig) {
+        setDeveloperConfig(liveConfig);
+        saveStoredDeveloperConfig(liveConfig);
+      }
+    });
+
     const unsubNotifications = subscribeFirestoreNotifications(
       (liveNotifs, meta) => {
         if (!isMounted) return;
@@ -361,7 +459,7 @@ export default function App() {
           const sourceTag = newest.sourceDeviceLabel ? ` (${newest.sourceDeviceLabel})` : '';
           showToastRef.current(`Perubahan baru${sourceTag}: ${newest.title}`);
 
-          if (deviceNotifEnabledRef.current) {
+          if (deviceNotifEnabledRef.current && isDeviceOsNotifAllowedRef.current) {
             for (const remoteItem of newRemoteNotifs.slice(0, 3)) {
               const createdMs = new Date(remoteItem.createdAt).getTime();
               if (!Number.isNaN(createdMs) && nowMs - createdMs <= 5 * 60 * 1000) {
@@ -420,6 +518,7 @@ export default function App() {
       unsubSettings();
       unsubCancelRequests();
       unsubNotifications();
+      unsubDeveloperConfig();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -507,16 +606,97 @@ export default function App() {
   ]);
 
   // Helpers to open/close disbursement modal while preserving target across refresh
+  const openPremiumModal = (featureId?: string) => {
+    setPremiumModalState({ isOpen: true, featureId: featureId || null });
+  };
+
+  const guardFeature = (featureId: string, onAllowed?: () => void): boolean => {
+    const access = getFeatureAccess(featureId);
+    if (access === 'allowed') {
+      if (onAllowed) onAllowed();
+      return true;
+    }
+    if (access === 'disabled') {
+      const fName = FEATURE_BY_ID[featureId]?.name || 'Fitur ini';
+      showToast(`${fName} sedang dinonaktifkan oleh Developer.`);
+      return false;
+    }
+    openPremiumModal(featureId);
+    return false;
+  };
+
+  const handleDeveloperSuccessLogin = () => {
+    setIsDeveloperLoggedIn(true);
+    saveDeveloperSessionActive(true);
+    setIsDeveloperConsoleOpen(true);
+    showToast('Login Developer berhasil. Halaman Kontrol Developer dibuka.');
+  };
+
+  const handleDeveloperLogout = () => {
+    setIsDeveloperLoggedIn(false);
+    saveDeveloperSessionActive(false);
+    setIsDeveloperConsoleOpen(false);
+    setDeveloperBypassLocks(false);
+    showToast('Keluar dari Mode Developer.');
+  };
+
+  const handleUpdateDeveloperConfig = async (nextConfig: DeveloperConfig, toastText?: string) => {
+    setIsSavingDevConfig(true);
+    const stamped: DeveloperConfig = {
+      ...nextConfig,
+      updatedAt: new Date().toISOString(),
+    };
+    setDeveloperConfig(stamped);
+    saveStoredDeveloperConfig(stamped);
+    try {
+      await saveDeveloperConfigToFirestore(stamped);
+      if (toastText) showToast(toastText);
+    } catch (err) {
+      console.warn('Firestore developer config save:', err);
+      showToast(
+        toastText
+          ? `${toastText} (Tersimpan lokal — sinkron cloud tertunda)`
+          : 'Pengaturan Developer tersimpan lokal.'
+      );
+    } finally {
+      setIsSavingDevConfig(false);
+    }
+  };
+
+  const handleActivateLicense = (license: RedeemedLicense) => {
+    setActiveLicense(license);
+    saveActiveRedeemedLicense(license);
+    showToast(`Paket aktivasi "${license.packageName}" aktif! Fitur premium terbuka.`);
+  };
+
+  const handleDeactivateLicense = () => {
+    setActiveLicense(null);
+    saveActiveRedeemedLicense(null);
+    showToast('Kode lisensi dilepas dari perangkat ini.');
+  };
+
+  const hasAnyPremiumOrPackage = useMemo(
+    () =>
+      Object.values(developerConfig.featureStates || {}).some((s) => s === 'premium') ||
+      developerConfig.packages.some((p) => p.isActive) ||
+      validActiveLicense !== null,
+    [developerConfig, validActiveLicense]
+  );
+
   const openCustomerDisbursement = (cust: CustomerSummary) => {
-    setDisbursingInvoice(null);
-    setDisbursingCustomer(cust);
-    saveOpenDisbursementTarget({ type: 'customer', key: normalizeCustomerName(cust.customerName) });
+    guardFeature('med_disbursement_process', () => {
+      setDisbursingInvoice(null);
+      setDisbursingCustomer(cust);
+      saveOpenDisbursementTarget({ type: 'customer', key: normalizeCustomerName(cust.customerName) });
+    });
   };
 
   const openInvoiceDisbursement = (inv: Invoice) => {
-    setDisbursingCustomer(null);
-    setDisbursingInvoice(inv);
-    saveOpenDisbursementTarget({ type: 'invoice', key: inv.id });
+    guardFeature('med_disbursement_process', () => {
+      setDisbursingCustomer(null);
+      setDisbursingInvoice(inv);
+      saveOpenDisbursementTarget({ type: 'invoice', key: inv.id });
+    });
   };
 
   const closeDisbursementModal = () => {
@@ -617,12 +797,13 @@ export default function App() {
         console.warn('Firestore notification save (queued for retry):', err);
       });
 
-    if (deviceNotifEnabledRef.current) {
+    if (deviceNotifEnabledRef.current && isDeviceOsNotifAllowedRef.current) {
       void sendDeviceSystemNotification(newNotif);
     }
   };
 
   const handleEnableDeviceNotifications = async () => {
+    if (!guardFeature('med_device_os_notifications')) return;
     const perm = await requestDeviceNotificationPermission();
     setDevicePermission(perm);
     if (perm === 'granted') {
@@ -636,6 +817,7 @@ export default function App() {
   };
 
   const handleToggleDeviceNotifEnabled = (enabled: boolean) => {
+    if (enabled && !guardFeature('med_device_os_notifications')) return;
     setDeviceNotifEnabled(enabled);
     saveDeviceNotifEnabled(enabled);
     showToast(
@@ -704,16 +886,22 @@ export default function App() {
 
   // Role Switch Handlers
   const handleUnlockAdmin = (level: 'admin' | 'superuser') => {
-    const nextSuper = level === 'superuser';
+    if (!guardFeature('med_admin_role')) return;
+    const allowSuper = level === 'superuser' && isFeatureAllowed('med_superuser');
+    const nextSuper = allowSuper;
     setAppRole('admin');
     saveStoredAppRole('admin');
     setIsSuperUser(nextSuper);
     saveStoredIsSuperUser(nextSuper);
-    showToast(
-      nextSuper
-        ? 'Mode Super User aktif — Akses penuh & waktu penginputan (tanggal & jam) dibuka.'
-        : 'Mode Admin aktif — Akses penuh dibuka.'
-    );
+    if (level === 'superuser' && !allowSuper) {
+      showToast('Mode Admin aktif (Super User dibatasi oleh konfigurasi Developer).');
+    } else {
+      showToast(
+        nextSuper
+          ? 'Mode Super User aktif — Akses penuh & waktu penginputan (tanggal & jam) dibuka.'
+          : 'Mode Admin aktif — Akses penuh dibuka.'
+      );
+    }
   };
 
   const handleSwitchToPetugas = () => {
@@ -2000,7 +2188,9 @@ export default function App() {
   // Export to Excel Dialog Handler
   const handleExportExcel = () => {
     if (appRole !== 'admin') return;
-    setIsExportModalOpen(true);
+    guardFeature('med_export_excel', () => {
+      setIsExportModalOpen(true);
+    });
   };
 
   // Cross-navigation
@@ -2009,27 +2199,93 @@ export default function App() {
     setActiveTab('invoices');
   };
 
+  const navigateWithFeatureGuard = (tab: ActiveTab) => {
+    if (tab === 'settings') {
+      if (appRole !== 'admin') {
+        showToast('Halaman Pengaturan hanya dapat diakses pada Mode Admin.');
+        return;
+      }
+      guardFeature('tab_settings', () => setIsSettingsModalOpen(true));
+      return;
+    }
+    const featureId = TAB_FEATURE_MAP[tab];
+    const access = getFeatureAccess(featureId);
+    if (access === 'disabled') {
+      const fName = FEATURE_BY_ID[featureId]?.name || 'Halaman ini';
+      showToast(`${fName} sedang dinonaktifkan oleh Developer.`);
+      return;
+    }
+    setActiveTab(tab);
+    if (access === 'locked_premium') {
+      openPremiumModal(featureId);
+    }
+  };
+
+  const activeTabAccess = getFeatureAccess(TAB_FEATURE_MAP[effectiveActiveTab]);
+  const liveClockAccess = getFeatureAccess('mic_live_clock_banner');
+  const dateFilterAccess = getFeatureAccess('mic_date_range_filter');
+
+  // Separate full-screen page when Developer Console is open
+  if (isDeveloperLoggedIn && isDeveloperConsoleOpen) {
+    return (
+      <FeatureGateProvider
+        developerConfig={developerConfig}
+        activeLicense={validActiveLicense}
+        isDeveloperLoggedIn={isDeveloperLoggedIn}
+        developerBypassLocks={developerBypassLocks}
+        onOpenPremiumModal={openPremiumModal}
+        onShowDisabledNotice={(featureName) => showToast(`${featureName} sedang dinonaktifkan oleh Developer.`)}
+      >
+        <DeveloperConsolePage
+          developerConfig={developerConfig}
+          isSavingCloud={isSavingDevConfig}
+          developerBypassLocks={developerBypassLocks}
+          onToggleBypassLocks={setDeveloperBypassLocks}
+          onUpdateConfig={handleUpdateDeveloperConfig}
+          onReturnToApp={() => setIsDeveloperConsoleOpen(false)}
+          onLogoutDeveloper={handleDeveloperLogout}
+        />
+
+        {toastMessage && (
+          <div className="fixed bottom-4 right-4 z-[90] p-3 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs font-medium flex items-center gap-2 shadow-xl animate-in fade-in">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{toastMessage}</span>
+          </div>
+        )}
+
+        <PremiumLockModal
+          isOpen={premiumModalState.isOpen}
+          onClose={() => setPremiumModalState({ isOpen: false, featureId: null })}
+          lockedFeatureId={premiumModalState.featureId}
+          developerConfig={developerConfig}
+          activeLicense={validActiveLicense}
+          onActivateLicense={handleActivateLicense}
+          onDeactivateLicense={handleDeactivateLicense}
+        />
+      </FeatureGateProvider>
+    );
+  }
+
   return (
-    <>
+    <FeatureGateProvider
+      developerConfig={developerConfig}
+      activeLicense={validActiveLicense}
+      isDeveloperLoggedIn={isDeveloperLoggedIn}
+      developerBypassLocks={developerBypassLocks}
+      onOpenPremiumModal={openPremiumModal}
+      onShowDisabledNotice={(featureName) => showToast(`${featureName} sedang dinonaktifkan oleh Developer.`)}
+    >
     <SmartNavigation
       activeTab={effectiveActiveTab}
-      setActiveTab={(tab) => {
-        if (tab === 'settings') {
-          if (appRole === 'admin') {
-            setIsSettingsModalOpen(true);
-          } else {
-            showToast('Halaman Pengaturan hanya dapat diakses pada Mode Admin.');
-          }
-          return;
-        }
-        setActiveTab(tab);
-      }}
+      setActiveTab={navigateWithFeatureGuard}
       navPosition={navPosition}
       onChangeNavPosition={handleChangeNavPosition}
       appTheme={appTheme}
       onExportExcel={handleExportExcel}
-      onOpenImportExcel={() => appRole === 'admin' && setIsImportModalOpen(true)}
-      onOpenAbout={() => setIsAboutModalOpen(true)}
+      onOpenImportExcel={() =>
+        appRole === 'admin' && guardFeature('med_import_invoices', () => setIsImportModalOpen(true))
+      }
+      onOpenAbout={() => guardFeature('mic_about_modal', () => setIsAboutModalOpen(true))}
       totalInvoicesCount={invoices.length}
       totalMasterCustomersCount={customers.length}
       totalCashbackSum={totalCashbackSum}
@@ -2038,51 +2294,128 @@ export default function App() {
       isFirebaseConnected={isFirebaseConnected}
       appRole={appRole}
       isSuperUser={effectiveIsSuperUser}
-      onOpenAdminPinModal={() => setIsAdminPinModalOpen(true)}
+      onOpenAdminPinModal={() => guardFeature('med_admin_role', () => setIsAdminPinModalOpen(true))}
       onSwitchToPetugas={handleSwitchToPetugas}
       pendingCancelCount={pendingCancelRequestsCount}
-      onOpenCancelApprovals={() => setIsCancelApprovalsModalOpen(true)}
+      onOpenCancelApprovals={() =>
+        guardFeature('med_cancel_workflow', () => setIsCancelApprovalsModalOpen(true))
+      }
       unreadNotificationsCount={unreadNotificationsCount}
-      onOpenNotifications={() => setIsNotificationModalOpen(true)}
+      onOpenNotifications={() =>
+        guardFeature('mod_notifications', () => setIsNotificationModalOpen(true))
+      }
+      isDeveloperLoggedIn={isDeveloperLoggedIn}
+      onOpenDeveloperAction={() => {
+        if (isDeveloperLoggedIn) {
+          setIsDeveloperConsoleOpen(true);
+        } else {
+          setIsDeveloperLoginOpen(true);
+        }
+      }}
     >
       {/* Main Viewport Container */}
       <main className={`flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-3.5 sm:py-6 ${receiptInvoice ? 'print:hidden' : ''}`}>
+        {/* Developer Mode Active Banner when previewing main app */}
+        {isDeveloperLoggedIn && (
+          <div className="mb-3 px-3.5 py-2 rounded-xl bg-slate-900 text-white border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs print:hidden">
+            <div className="flex items-center gap-2 min-w-0">
+              <Terminal className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="font-bold">Mode Developer Aktif</span>
+              <span className="text-slate-400 hidden sm:inline">
+                &middot; {developerBypassLocks ? 'Pratinjau Penuh (Bypass Kunci ON)' : 'Simulasi Pembatasan Pengguna Aktif'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setDeveloperBypassLocks((v) => !v)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  developerBypassLocks
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {developerBypassLocks ? 'Bypass: ON' : 'Bypass: OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsDeveloperConsoleOpen(true)}
+                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition-colors whitespace-nowrap"
+              >
+                Buka Console Developer
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Live Chronometer, Day & Full Date Banner */}
-        <LiveClockBanner
-          clockStyle={clockStyle}
-          isTodayFilterActive={(() => {
-            const today = getTodayLocalYmd();
-            return startDateFilter === today && endDateFilter === today;
-          })()}
-          onToggleTodayFilter={() => {
-            const today = getTodayLocalYmd();
-            if (startDateFilter === today && endDateFilter === today) {
-              setStartDateFilter('');
-              setEndDateFilter('');
-              showToast('Menampilkan seluruh periode tanggal transaksi.');
-            } else {
-              setStartDateFilter(today);
-              setEndDateFilter(today);
-              showToast('Menyaring data transaksi khusus hari ini.');
-            }
-          }}
-        />
+        {liveClockAccess === 'allowed' ? (
+          <LiveClockBanner
+            clockStyle={clockStyle}
+            isTodayFilterActive={(() => {
+              const today = getTodayLocalYmd();
+              return startDateFilter === today && endDateFilter === today;
+            })()}
+            onToggleTodayFilter={() => {
+              const today = getTodayLocalYmd();
+              if (startDateFilter === today && endDateFilter === today) {
+                setStartDateFilter('');
+                setEndDateFilter('');
+                showToast('Menampilkan seluruh periode tanggal transaksi.');
+              } else {
+                setStartDateFilter(today);
+                setEndDateFilter(today);
+                showToast('Menyaring data transaksi khusus hari ini.');
+              }
+            }}
+          />
+        ) : liveClockAccess === 'locked_premium' ? (
+          <button
+            type="button"
+            onClick={() => openPremiumModal('mic_live_clock_banner')}
+            className="w-full mb-3 px-3.5 py-2 rounded-xl bg-amber-50/80 hover:bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center justify-between gap-2 transition-colors print:hidden"
+          >
+            <span className="flex items-center gap-2">
+              <Crown className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>Banner Jam Hidup &amp; Tanggal merupakan Fitur Premium</span>
+            </span>
+            <span className="text-[11px] font-bold text-amber-700 whitespace-nowrap shrink-0">
+              Buka Paket &rarr;
+            </span>
+          </button>
+        ) : null}
 
         {/* Global Date Range Filter Bar */}
-        <div className="print:hidden">
-          <DateRangeFilterBar
-            startDate={startDateFilter}
-            endDate={endDateFilter}
-            onChangeStartDate={setStartDateFilter}
-            onChangeEndDate={setEndDateFilter}
-            onResetDates={() => {
-              setStartDateFilter('');
-              setEndDateFilter('');
-            }}
-            totalFilteredCount={dateFilteredInvoices.length}
-            totalAllCount={invoices.length}
-          />
-        </div>
+        {dateFilterAccess === 'allowed' ? (
+          <div className="print:hidden">
+            <DateRangeFilterBar
+              startDate={startDateFilter}
+              endDate={endDateFilter}
+              onChangeStartDate={setStartDateFilter}
+              onChangeEndDate={setEndDateFilter}
+              onResetDates={() => {
+                setStartDateFilter('');
+                setEndDateFilter('');
+              }}
+              totalFilteredCount={dateFilteredInvoices.length}
+              totalAllCount={invoices.length}
+            />
+          </div>
+        ) : dateFilterAccess === 'locked_premium' ? (
+          <button
+            type="button"
+            onClick={() => openPremiumModal('mic_date_range_filter')}
+            className="w-full mb-4 px-3.5 py-2 rounded-xl bg-amber-50/80 hover:bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center justify-between gap-2 transition-colors print:hidden"
+          >
+            <span className="flex items-center gap-2">
+              <Crown className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>Filter Rentang Tanggal Global merupakan Fitur Premium</span>
+            </span>
+            <span className="text-[11px] font-bold text-amber-700 whitespace-nowrap shrink-0">
+              Aktifkan Lisensi &rarr;
+            </span>
+          </button>
+        ) : null}
 
         {/* Toast alert */}
         {toastMessage && (
@@ -2122,6 +2455,25 @@ export default function App() {
                 : 'page-transition-backward'
             }
           >
+        {activeTabAccess !== 'allowed' ? (
+          <FeatureBlockedNotice
+            featureId={TAB_FEATURE_MAP[effectiveActiveTab]}
+            accessStatus={activeTabAccess}
+            developerName={developerConfig.developerName}
+            onOpenActivateModal={
+              activeTabAccess === 'locked_premium'
+                ? () => openPremiumModal(TAB_FEATURE_MAP[effectiveActiveTab])
+                : undefined
+            }
+            onBackToFallback={
+              availableNonSettingsTabs.length > 0 &&
+              availableNonSettingsTabs[0] !== effectiveActiveTab
+                ? () => setActiveTab(availableNonSettingsTabs[0])
+                : undefined
+            }
+          />
+        ) : (
+          <>
         {/* Tab 1: Dashboard Analytics (Admin Full / Petugas Read-Only) */}
         {effectiveActiveTab === 'dashboard' && (
           <DashboardAnalytics
@@ -2129,17 +2481,7 @@ export default function App() {
             settings={settings}
             customerSummaries={customerSummaries}
             isReadOnly={isPetugasReadOnly}
-            onNavigateToTab={(tab) => {
-              if (tab === 'settings') {
-                if (appRole === 'admin') {
-                  setIsSettingsModalOpen(true);
-                } else {
-                  showToast('Halaman Pengaturan hanya dapat diakses pada Mode Admin.');
-                }
-              } else {
-                setActiveTab(tab);
-              }
-            }}
+            onNavigateToTab={navigateWithFeatureGuard}
           />
         )}
 
@@ -2153,7 +2495,9 @@ export default function App() {
             benefitOverrides={settings.customerBenefitOverrides || {}}
             minSpendForParcel={settings.minSpendForParcel || 5000000}
             onSelectCustomer={handleSelectCustomerForInvoices}
-            onExportExcel={appRole === 'admin' ? handleExportExcel : undefined}
+            onExportExcel={
+              appRole === 'admin' && isFeatureVisible('med_export_excel') ? handleExportExcel : undefined
+            }
             isReadOnly={isPetugasReadOnly}
           />
         )}
@@ -2165,31 +2509,67 @@ export default function App() {
             isReadOnly={isPetugasReadOnly}
             isSuperUser={effectiveIsSuperUser}
             onOpenNewInvoice={
-              appRole === 'admin'
-                ? () => {
-                    setEditingInvoice(null);
-                    setIsInvoiceModalOpen(true);
-                  }
+              appRole === 'admin' && isFeatureVisible('med_invoice_crud')
+                ? () =>
+                    guardFeature('med_invoice_crud', () => {
+                      setEditingInvoice(null);
+                      setIsInvoiceModalOpen(true);
+                    })
                 : undefined
             }
             onEditInvoice={
-              appRole === 'admin'
-                ? (inv) => {
-                    setEditingInvoice(inv);
-                    setIsInvoiceModalOpen(true);
-                  }
+              appRole === 'admin' && isFeatureVisible('med_invoice_crud')
+                ? (inv) =>
+                    guardFeature('med_invoice_crud', () => {
+                      setEditingInvoice(inv);
+                      setIsInvoiceModalOpen(true);
+                    })
                 : undefined
             }
-            onDeleteInvoice={appRole === 'admin' ? handleDeleteInvoice : undefined}
-            onViewReceipt={(inv) => setReceiptInvoice(inv)}
-            onUpdateStatus={appRole === 'admin' ? handleUpdateStatus : undefined}
-            onUpdateInvoiceBenefit={appRole === 'admin' ? handleUpdateInvoiceBenefit : undefined}
-            onBulkUpdateInvoiceBenefit={appRole === 'admin' ? handleBulkUpdateInvoiceBenefit : undefined}
-            onExportExcel={appRole === 'admin' ? handleExportExcel : undefined}
-            onOpenImportExcel={appRole === 'admin' ? () => setIsImportModalOpen(true) : undefined}
-            onResetAllInvoices={appRole === 'admin' ? handleResetAllInvoices : undefined}
+            onDeleteInvoice={
+              appRole === 'admin' && isFeatureVisible('med_invoice_crud')
+                ? (id) => guardFeature('med_invoice_crud', () => handleDeleteInvoice(id))
+                : undefined
+            }
+            onViewReceipt={(inv) =>
+              guardFeature('med_single_receipt', () => setReceiptInvoice(inv))
+            }
+            onUpdateStatus={
+              appRole === 'admin' && isFeatureVisible('med_invoice_status')
+                ? (id, st) => guardFeature('med_invoice_status', () => handleUpdateStatus(id, st))
+                : undefined
+            }
+            onUpdateInvoiceBenefit={
+              appRole === 'admin' && isFeatureVisible('med_customer_benefit_override')
+                ? (inv, b) =>
+                    guardFeature('med_customer_benefit_override', () =>
+                      handleUpdateInvoiceBenefit(inv, b)
+                    )
+                : undefined
+            }
+            onBulkUpdateInvoiceBenefit={
+              appRole === 'admin' && isFeatureVisible('mic_bulk_benefit_update')
+                ? (ids, b) =>
+                    guardFeature('mic_bulk_benefit_update', () =>
+                      handleBulkUpdateInvoiceBenefit(ids, b)
+                    )
+                : undefined
+            }
+            onExportExcel={
+              appRole === 'admin' && isFeatureVisible('med_export_excel') ? handleExportExcel : undefined
+            }
+            onOpenImportExcel={
+              appRole === 'admin' && isFeatureVisible('med_import_invoices')
+                ? () => guardFeature('med_import_invoices', () => setIsImportModalOpen(true))
+                : undefined
+            }
+            onResetAllInvoices={
+              appRole === 'admin' && isFeatureVisible('med_settings_danger_zone')
+                ? () => guardFeature('med_settings_danger_zone', () => handleResetAllInvoices())
+                : undefined
+            }
             onOpenDisbursementModal={
-              appRole === 'admin'
+              appRole === 'admin' && isFeatureVisible('med_disbursement_process')
                 ? (inv) => {
                     const matchedCust = customerSummaries.find(
                       (c) => normalizeCustomerName(c.customerName) === normalizeCustomerName(inv.customerName)
@@ -2213,17 +2593,49 @@ export default function App() {
             customerSummaries={customerSummaries}
             invoices={dateFilteredInvoices}
             onOpenCustomerDisbursement={openCustomerDisbursement}
-            onRevertCustomerDisbursement={appRole === 'admin' ? handleRevertCustomerDisbursement : undefined}
+            onRevertCustomerDisbursement={
+              appRole === 'admin' && isFeatureVisible('med_disbursement_process')
+                ? (name) =>
+                    guardFeature('med_disbursement_process', () =>
+                      handleRevertCustomerDisbursement(name)
+                    )
+                : undefined
+            }
             onSelectCustomerForInvoices={handleSelectCustomerForInvoices}
-            onExportExcel={handleExportExcel}
+            onExportExcel={isFeatureVisible('med_export_excel') ? handleExportExcel : undefined}
             companyProfile={settings.companyProfile}
             storeName={settings.companyProfile?.companyName || settings.storeName}
             appRole={appRole}
             isSuperUser={effectiveIsSuperUser}
             cancelRequests={cancelRequests}
-            onRequestCancelDisbursement={handleRequestCancelDisbursement}
-            onExecuteApprovedCancel={handleExecuteApprovedCancel}
-            onOpenCancelApprovals={() => setIsCancelApprovalsModalOpen(true)}
+            onRequestCancelDisbursement={
+              isFeatureVisible('med_cancel_workflow')
+                ? async (cust, by, reason) => {
+                    let promise: Promise<void> | undefined;
+                    guardFeature('med_cancel_workflow', () => {
+                      promise = handleRequestCancelDisbursement(cust, by, reason);
+                    });
+                    if (promise) await promise;
+                  }
+                : undefined
+            }
+            onExecuteApprovedCancel={
+              isFeatureVisible('med_cancel_workflow')
+                ? async (custName, reqId) => {
+                    let promise: Promise<void> | undefined;
+                    guardFeature('med_cancel_workflow', () => {
+                      promise = handleExecuteApprovedCancel(custName, reqId);
+                    });
+                    if (promise) await promise;
+                  }
+                : undefined
+            }
+            onOpenCancelApprovals={
+              isFeatureVisible('med_cancel_workflow')
+                ? () =>
+                    guardFeature('med_cancel_workflow', () => setIsCancelApprovalsModalOpen(true))
+                : undefined
+            }
           />
         )}
 
@@ -2237,12 +2649,37 @@ export default function App() {
             cashbackOverrides={settings.customerCashbackOverrides || {}}
             isReadOnly={isPetugasReadOnly}
             isSuperUser={effectiveIsSuperUser}
-            onSetCustomerBenefit={appRole === 'admin' ? handleSetCustomerBenefit : undefined}
-            onSetCustomerCashback={appRole === 'admin' ? handleSetCustomerCashback : undefined}
-            onToggleExcludeCustomer={appRole === 'admin' ? handleToggleExcludeCustomer : undefined}
-            onOpenCustomerDisbursement={appRole === 'admin' ? openCustomerDisbursement : undefined}
+            onSetCustomerBenefit={
+              appRole === 'admin' && isFeatureVisible('med_customer_benefit_override')
+                ? (name, b) =>
+                    guardFeature('med_customer_benefit_override', () =>
+                      handleSetCustomerBenefit(name, b)
+                    )
+                : undefined
+            }
+            onSetCustomerCashback={
+              appRole === 'admin' && isFeatureVisible('med_customer_cashback_edit')
+                ? (name, amt) =>
+                    guardFeature('med_customer_cashback_edit', () =>
+                      handleSetCustomerCashback(name, amt)
+                    )
+                : undefined
+            }
+            onToggleExcludeCustomer={
+              appRole === 'admin' && isFeatureVisible('med_customer_exclude')
+                ? (name) =>
+                    guardFeature('med_customer_exclude', () => handleToggleExcludeCustomer(name))
+                : undefined
+            }
+            onOpenCustomerDisbursement={
+              appRole === 'admin' && isFeatureVisible('med_disbursement_process')
+                ? openCustomerDisbursement
+                : undefined
+            }
             onSelectCustomerForInvoices={handleSelectCustomerForInvoices}
-            onExportExcel={appRole === 'admin' ? handleExportExcel : undefined}
+            onExportExcel={
+              appRole === 'admin' && isFeatureVisible('med_export_excel') ? handleExportExcel : undefined
+            }
             companyProfile={settings.companyProfile}
             storeName={settings.companyProfile?.companyName || settings.storeName}
           />
@@ -2257,28 +2694,52 @@ export default function App() {
             isReadOnly={isPetugasReadOnly}
             isSuperUser={effectiveIsSuperUser}
             onOpenNewCustomer={
-              appRole === 'admin'
-                ? () => {
-                    setEditingCustomer(null);
-                    setIsCustomerModalOpen(true);
-                  }
+              appRole === 'admin' && isFeatureVisible('med_master_customer_crud')
+                ? () =>
+                    guardFeature('med_master_customer_crud', () => {
+                      setEditingCustomer(null);
+                      setIsCustomerModalOpen(true);
+                    })
                 : undefined
             }
             onEditCustomer={
-              appRole === 'admin'
-                ? (cust) => {
-                    setEditingCustomer(cust);
-                    setIsCustomerModalOpen(true);
-                  }
+              appRole === 'admin' && isFeatureVisible('med_master_customer_crud')
+                ? (cust) =>
+                    guardFeature('med_master_customer_crud', () => {
+                      setEditingCustomer(cust);
+                      setIsCustomerModalOpen(true);
+                    })
                 : undefined
             }
-            onDeleteCustomer={appRole === 'admin' ? handleDeleteCustomer : undefined}
-            onToggleStatus={appRole === 'admin' ? handleToggleCustomerStatus : undefined}
+            onDeleteCustomer={
+              appRole === 'admin' && isFeatureVisible('med_master_customer_crud')
+                ? (id) => guardFeature('med_master_customer_crud', () => handleDeleteCustomer(id))
+                : undefined
+            }
+            onToggleStatus={
+              appRole === 'admin' && isFeatureVisible('med_master_customer_crud')
+                ? (id) =>
+                    guardFeature('med_master_customer_crud', () => handleToggleCustomerStatus(id))
+                : undefined
+            }
             onSelectCustomerForInvoices={handleSelectCustomerForInvoices}
-            onExportExcel={appRole === 'admin' ? handleExportExcel : undefined}
-            onOpenImportExcel={appRole === 'admin' ? () => setIsImportCustomerModalOpen(true) : undefined}
-            onSyncWithInvoices={appRole === 'admin' ? handleSyncMasterWithInvoices : undefined}
+            onExportExcel={
+              appRole === 'admin' && isFeatureVisible('med_export_excel') ? handleExportExcel : undefined
+            }
+            onOpenImportExcel={
+              appRole === 'admin' && isFeatureVisible('med_import_customers')
+                ? () =>
+                    guardFeature('med_import_customers', () => setIsImportCustomerModalOpen(true))
+                : undefined
+            }
+            onSyncWithInvoices={
+              appRole === 'admin' && isFeatureVisible('med_master_sync')
+                ? () => guardFeature('med_master_sync', () => handleSyncMasterWithInvoices())
+                : undefined
+            }
           />
+        )}
+          </>
         )}
 
           </div>
@@ -2291,66 +2752,136 @@ export default function App() {
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-2 gap-y-1">
             <span className="font-semibold text-slate-800">{settings.storeName}</span>
             <span aria-hidden="true">&middot;</span>
-            <span>Hak Cipta &copy; 2026 Denuda</span>
+            <span>Hak Cipta &copy; 2026 {developerConfig.developerName || 'Denuda'}</span>
             <span aria-hidden="true">&middot;</span>
-            <span>Developer: <strong className="text-slate-700">Denuda</strong></span>
+            <span>
+              Developer: <strong className="text-slate-700">{developerConfig.developerName || 'Denuda'}</strong>
+            </span>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px]">
-            <button
-              onClick={() => setActiveTab('master_customers')}
-              className="hover:text-slate-900"
-            >
-              Master Data ({customers.length} Konsumen)
-            </button>
-            <span aria-hidden="true">&middot;</span>
-            {appRole === 'admin' ? (
+            {isFeatureVisible('tab_master_customers') && (
               <>
                 <button
-                  onClick={() => setIsSettingsModalOpen(true)}
+                  onClick={() => navigateWithFeatureGuard('master_customers')}
                   className="hover:text-slate-900"
                 >
-                  Pengaturan Aturan ({settings.mode === 'flat' ? `${settings.flatPercentage}% Flat` : 'Tiered'})
-                </button>
-                <span aria-hidden="true">&middot;</span>
-                <button
-                  onClick={() => setIsImportModalOpen(true)}
-                  className="text-emerald-700 hover:text-emerald-800 font-semibold flex items-center gap-1"
-                >
-                  <Upload className="w-3.5 h-3.5" /> Import Excel
-                </button>
-                <span aria-hidden="true">&middot;</span>
-                <button
-                  onClick={handleExportExcel}
-                  className="text-emerald-700 hover:text-emerald-800 font-semibold flex items-center gap-1"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" /> Unduh Format Excel
+                  Master Data ({customers.length} Konsumen)
                 </button>
                 <span aria-hidden="true">&middot;</span>
               </>
+            )}
+            {appRole === 'admin' ? (
+              <>
+                {isFeatureVisible('tab_settings') && (
+                  <>
+                    <button
+                      onClick={() => guardFeature('tab_settings', () => setIsSettingsModalOpen(true))}
+                      className="hover:text-slate-900"
+                    >
+                      Pengaturan Aturan ({settings.mode === 'flat' ? `${settings.flatPercentage}% Flat` : 'Tiered'})
+                    </button>
+                    <span aria-hidden="true">&middot;</span>
+                  </>
+                )}
+                {isFeatureVisible('med_import_invoices') && (
+                  <>
+                    <button
+                      onClick={() => guardFeature('med_import_invoices', () => setIsImportModalOpen(true))}
+                      className="text-emerald-700 hover:text-emerald-800 font-semibold flex items-center gap-1"
+                    >
+                      <Upload className="w-3.5 h-3.5" /> Import Excel
+                    </button>
+                    <span aria-hidden="true">&middot;</span>
+                  </>
+                )}
+                {isFeatureVisible('med_export_excel') && (
+                  <>
+                    <button
+                      onClick={handleExportExcel}
+                      className="text-emerald-700 hover:text-emerald-800 font-semibold flex items-center gap-1"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" /> Unduh Format Excel
+                    </button>
+                    <span aria-hidden="true">&middot;</span>
+                  </>
+                )}
+              </>
             ) : (
+              isFeatureVisible('med_admin_role') && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => guardFeature('med_admin_role', () => setIsAdminPinModalOpen(true))}
+                    className="text-slate-700 hover:text-slate-900 font-semibold flex items-center gap-1 bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded-md transition-colors"
+                  >
+                    <Lock className="w-3 h-3 text-amber-600" /> Masuk Mode Admin
+                  </button>
+                  <span aria-hidden="true">&middot;</span>
+                </>
+              )
+            )}
+            {isFeatureVisible('med_interactive_guide') && (
+              <>
+                <button
+                  onClick={() => guardFeature('med_interactive_guide', () => setIsGuideModalOpen(true))}
+                  className="text-slate-800 hover:text-emerald-700 font-bold flex items-center gap-1 bg-slate-100 hover:bg-emerald-50 px-2 py-0.5 rounded-md transition-colors"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-emerald-600" /> Buku Panduan
+                </button>
+                <span aria-hidden="true">&middot;</span>
+              </>
+            )}
+            {isFeatureVisible('mic_about_modal') && (
+              <>
+                <button
+                  onClick={() => guardFeature('mic_about_modal', () => setIsAboutModalOpen(true))}
+                  className="text-slate-800 hover:text-emerald-700 font-bold flex items-center gap-1 bg-slate-100 hover:bg-emerald-50 px-2 py-0.5 rounded-md transition-colors"
+                >
+                  <Info className="w-3.5 h-3.5 text-emerald-600" /> Tentang Aplikasi
+                </button>
+                <span aria-hidden="true">&middot;</span>
+              </>
+            )}
+            {hasAnyPremiumOrPackage && (
               <>
                 <button
                   type="button"
-                  onClick={() => setIsAdminPinModalOpen(true)}
-                  className="text-slate-700 hover:text-slate-900 font-semibold flex items-center gap-1 bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded-md transition-colors"
+                  onClick={() => openPremiumModal()}
+                  className={`font-bold flex items-center gap-1 px-2 py-0.5 rounded-md transition-colors ${
+                    validActiveLicense
+                      ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
+                  }`}
                 >
-                  <Lock className="w-3 h-3 text-amber-600" /> Masuk Mode Admin
+                  {validActiveLicense ? (
+                    <>
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Lisensi: {validActiveLicense.packageName}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Crown className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Paket Premium</span>
+                    </>
+                  )}
                 </button>
                 <span aria-hidden="true">&middot;</span>
               </>
             )}
             <button
-              onClick={() => setIsGuideModalOpen(true)}
-              className="text-slate-800 hover:text-emerald-700 font-bold flex items-center gap-1 bg-slate-100 hover:bg-emerald-50 px-2 py-0.5 rounded-md transition-colors"
+              type="button"
+              onClick={() => {
+                if (isDeveloperLoggedIn) {
+                  setIsDeveloperConsoleOpen(true);
+                } else {
+                  setIsDeveloperLoginOpen(true);
+                }
+              }}
+              className="text-slate-700 hover:text-white hover:bg-slate-900 font-semibold flex items-center gap-1 bg-slate-100 px-2 py-0.5 rounded-md transition-colors"
+              title="Masuk ke Halaman Kontrol Mode Developer"
             >
-              <BookOpen className="w-3.5 h-3.5 text-emerald-600" /> Buku Panduan
-            </button>
-            <span aria-hidden="true">&middot;</span>
-            <button
-              onClick={() => setIsAboutModalOpen(true)}
-              className="text-slate-800 hover:text-emerald-700 font-bold flex items-center gap-1 bg-slate-100 hover:bg-emerald-50 px-2 py-0.5 rounded-md transition-colors"
-            >
-              <Info className="w-3.5 h-3.5 text-emerald-600" /> Tentang Aplikasi
+              <Terminal className="w-3 h-3 text-emerald-600" />
+              <span>{isDeveloperLoggedIn ? 'Console Developer' : 'Mode Developer'}</span>
             </button>
           </div>
         </div>
@@ -2418,11 +2949,13 @@ export default function App() {
             onBackupData={handleBackupData}
             onRestoreBackup={handleRestoreBackup}
             onWipeAllDataPermanent={handleWipeAllDataPermanent}
-            onOpenGuide={() => setIsGuideModalOpen(true)}
-            onOpenPrintableBook={() => {
-              setIsSettingsModalOpen(false);
-              setIsPrintableBookOpen(true);
-            }}
+            onOpenGuide={() => guardFeature('med_interactive_guide', () => setIsGuideModalOpen(true))}
+            onOpenPrintableBook={() =>
+              guardFeature('med_printable_guide_book', () => {
+                setIsSettingsModalOpen(false);
+                setIsPrintableBookOpen(true);
+              })
+            }
           />
 
           <ExportModal
@@ -2459,15 +2992,17 @@ export default function App() {
         isOpen={isGuideModalOpen}
         onClose={() => setIsGuideModalOpen(false)}
         appRole={appRole}
-        onOpenPrintableBook={() => {
-          setIsGuideModalOpen(false);
-          setIsPrintableBookOpen(true);
-        }}
+        onOpenPrintableBook={() =>
+          guardFeature('med_printable_guide_book', () => {
+            setIsGuideModalOpen(false);
+            setIsPrintableBookOpen(true);
+          })
+        }
         onOpenSettings={() => {
           if (appRole === 'admin') {
-            setIsSettingsModalOpen(true);
+            guardFeature('tab_settings', () => setIsSettingsModalOpen(true));
           } else {
-            setIsAdminPinModalOpen(true);
+            guardFeature('med_admin_role', () => setIsAdminPinModalOpen(true));
           }
         }}
       />
@@ -2486,6 +3021,14 @@ export default function App() {
         isOpen={isAboutModalOpen}
         onClose={() => setIsAboutModalOpen(false)}
         storeName={settings.storeName}
+        onOpenDeveloperLogin={() => {
+          setIsAboutModalOpen(false);
+          if (isDeveloperLoggedIn) {
+            setIsDeveloperConsoleOpen(true);
+          } else {
+            setIsDeveloperLoginOpen(true);
+          }
+        }}
       />
 
       {/* Digital Receipt Modal */}
@@ -2494,7 +3037,11 @@ export default function App() {
         onClose={() => setReceiptInvoice(null)}
         settings={settings}
         isSuperUser={effectiveIsSuperUser}
-        onMarkDisbursed={appRole === 'admin' ? (id) => handleUpdateStatus(id, 'disbursed') : undefined}
+        onMarkDisbursed={
+          appRole === 'admin' && isFeatureVisible('med_invoice_status')
+            ? (id) => guardFeature('med_invoice_status', () => handleUpdateStatus(id, 'disbursed'))
+            : undefined
+        }
       />
 
       {/* Cashback Disbursement Modal with Photo & E-Signature (Per Konsumen) */}
@@ -2523,6 +3070,7 @@ export default function App() {
         onEnableDeviceNotifications={handleEnableDeviceNotifications}
         onToggleDeviceNotifEnabled={handleToggleDeviceNotifEnabled}
         onTestDeviceNotification={async () => {
+          if (!guardFeature('med_device_os_notifications')) return;
           const ok = await sendTestDeviceNotification();
           showToast(
             ok
@@ -2537,8 +3085,26 @@ export default function App() {
         onNavigateNotification={handleNavigateFromNotification}
       />
 
+      {/* Developer Login Modal & Premium Package Lock Modal */}
+      <DeveloperLoginModal
+        isOpen={isDeveloperLoginOpen}
+        onClose={() => setIsDeveloperLoginOpen(false)}
+        developerConfig={developerConfig}
+        onSuccessLogin={handleDeveloperSuccessLogin}
+      />
+
+      <PremiumLockModal
+        isOpen={premiumModalState.isOpen}
+        onClose={() => setPremiumModalState({ isOpen: false, featureId: null })}
+        lockedFeatureId={premiumModalState.featureId}
+        developerConfig={developerConfig}
+        activeLicense={validActiveLicense}
+        onActivateLicense={handleActivateLicense}
+        onDeactivateLicense={handleDeactivateLicense}
+      />
+
       {/* Real-time Connectivity Indicator */}
       <OfflineIndicator />
-    </>
+    </FeatureGateProvider>
   );
 }

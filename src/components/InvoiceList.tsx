@@ -14,11 +14,13 @@ import {
   Sparkles,
   Coins,
   Gift,
-  Eye
+  Eye,
+  Crown
 } from 'lucide-react';
 import { ClaimStatus, CustomerBenefitType, Invoice, PayoutMethod } from '../types/cashback';
 import { formatRupiah, getBenefitLabel, getBenefitBadgeClasses } from '../utils/cashbackCalculator';
 import { formatInputTimestamp } from '../utils/storage';
+import { useFeatureGate } from '../context/FeatureGateContext';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PaginationBar } from './PaginationBar';
 
@@ -59,6 +61,7 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({
   isReadOnly = false,
   isSuperUser = false,
 }) => {
+  const { isVisible, isPremiumLocked, guardFeature } = useFeatureGate();
   const [search, setSearch] = useState(initialCustomerFilter || '');
   const [statusFilter, setStatusFilter] = useState<'all' | ClaimStatus>('all');
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'amount_desc' | 'cashback_desc'>('date_desc');
@@ -206,7 +209,7 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({
 
           {!isReadOnly && (
             <div className="flex flex-wrap items-center gap-2">
-              {onOpenImportExcel && (
+              {onOpenImportExcel && isVisible('med_import_invoices') && (
                 <button
                   onClick={onOpenImportExcel}
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
@@ -214,35 +217,39 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>Import Excel</span>
+                  {isPremiumLocked('med_import_invoices') && <Crown className="w-3.5 h-3.5 text-amber-600" />}
                 </button>
               )}
-              {onExportExcel && (
+              {onExportExcel && isVisible('med_export_excel') && (
                 <button
                   onClick={onExportExcel}
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Export Excel</span>
+                  {isPremiumLocked('med_export_excel') && <Crown className="w-3.5 h-3.5 text-amber-600" />}
                 </button>
               )}
-              {onResetAllInvoices && invoices.length > 0 && (
+              {onResetAllInvoices && isVisible('med_settings_danger_zone') && invoices.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setIsResetConfirmOpen(true)}
+                  onClick={() => guardFeature('med_settings_danger_zone', () => setIsResetConfirmOpen(true))}
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors"
                   title="Reset dan hapus seluruh data faktur transaksi"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reset Faktur</span>
+                  {isPremiumLocked('med_settings_danger_zone') && <Crown className="w-3.5 h-3.5 text-amber-600" />}
                 </button>
               )}
-              {onOpenNewInvoice && (
+              {onOpenNewInvoice && isVisible('med_invoice_crud') && (
                 <button
                   onClick={onOpenNewInvoice}
                   className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Input Faktur Baru</span>
+                  {isPremiumLocked('med_invoice_crud') && <Crown className="w-3.5 h-3.5 text-amber-200" />}
                 </button>
               )}
             </div>
@@ -329,21 +336,26 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({
         </div>
 
         {/* Bulk Benefit Package Setting Controls */}
-        {!isReadOnly && onBulkUpdateInvoiceBenefit && filteredInvoices.length > 0 && (
+        {!isReadOnly && onBulkUpdateInvoiceBenefit && isVisible('mic_bulk_benefit_update') && filteredInvoices.length > 0 && (
           <div className="mt-3 pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="text-xs">
+            <div className="text-xs flex items-center gap-1.5 flex-wrap">
               <span className="font-bold text-slate-800">
                 Pengaturan Paket Diterima Konsumen
               </span>
-              <span className="text-[11px] text-slate-500 ml-1.5">
+              <span className="text-[11px] text-slate-500">
                 ({filteredInvoices.length} faktur tampil)
               </span>
+              {isPremiumLocked('mic_bulk_benefit_update') && (
+                <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                  <Crown className="w-2.5 h-2.5" /> Premium
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setPendingBulkBenefit('cashback_parcel')}
+                onClick={() => guardFeature('mic_bulk_benefit_update', () => setPendingBulkBenefit('cashback_parcel'))}
                 className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1.5 whitespace-nowrap ${
                   uniformBenefit === 'cashback_parcel'
                     ? 'bg-purple-600 text-white border-purple-700 shadow-xs'
@@ -356,7 +368,7 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({
 
               <button
                 type="button"
-                onClick={() => setPendingBulkBenefit('cashback_only')}
+                onClick={() => guardFeature('mic_bulk_benefit_update', () => setPendingBulkBenefit('cashback_only'))}
                 className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1.5 whitespace-nowrap ${
                   uniformBenefit === 'cashback_only'
                     ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
@@ -369,7 +381,7 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({
 
               <button
                 type="button"
-                onClick={() => setPendingBulkBenefit('parcel_only')}
+                onClick={() => guardFeature('mic_bulk_benefit_update', () => setPendingBulkBenefit('parcel_only'))}
                 className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1.5 whitespace-nowrap ${
                   uniformBenefit === 'parcel_only'
                     ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
@@ -409,7 +421,20 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({
                             ? 'cashback_parcel'
                             : 'parcel_only');
                       const bClasses = getBenefitBadgeClasses(bType);
-                      if (!isReadOnly && onUpdateInvoiceBenefit) {
+                      if (!isReadOnly && onUpdateInvoiceBenefit && isVisible('med_customer_benefit_override')) {
+                        if (isPremiumLocked('med_customer_benefit_override')) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => guardFeature('med_customer_benefit_override')}
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 ${bClasses.bg} ${bClasses.border}`}
+                              title="Fitur Ubah Paket (Premium)"
+                            >
+                              <span>{getBenefitLabel(bType)}</span>
+                              <Crown className="w-2.5 h-2.5 text-amber-600" />
+                            </button>
+                          );
+                        }
                         return (
                           <select
                             value={bType}
@@ -481,44 +506,52 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({
 
               {/* Mobile Actions */}
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
-                <button
-                  onClick={() => onViewReceipt(inv)}
-                  className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-emerald-700 bg-slate-100 hover:bg-emerald-50 rounded-lg transition-colors"
-                >
-                  <Receipt className="w-3.5 h-3.5" />
-                  <span>Struk</span>
-                </button>
+                {isVisible('med_single_receipt') ? (
+                  <button
+                    onClick={() => onViewReceipt(inv)}
+                    className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-emerald-700 bg-slate-100 hover:bg-emerald-50 rounded-lg transition-colors"
+                  >
+                    <Receipt className="w-3.5 h-3.5" />
+                    <span>Struk</span>
+                    {isPremiumLocked('med_single_receipt') && <Crown className="w-3 h-3 text-amber-600" />}
+                  </button>
+                ) : (
+                  <span />
+                )}
 
                 {!isReadOnly && (
                   <div className="flex items-center gap-1">
-                    {inv.claimStatus !== 'disbursed' && (onOpenDisbursementModal || onUpdateStatus) && (
+                    {inv.claimStatus !== 'disbursed' && isVisible('med_disbursement_process') && (onOpenDisbursementModal || onUpdateStatus) && (
                       <button
                         onClick={() =>
                           onOpenDisbursementModal
                             ? onOpenDisbursementModal(inv)
                             : onUpdateStatus?.(inv.id, 'disbursed')
                         }
-                        className="px-2.5 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg"
+                        className="px-2.5 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg inline-flex items-center gap-1"
                       >
-                        Cairkan
+                        <span>Cairkan</span>
+                        {isPremiumLocked('med_disbursement_process') && <Crown className="w-3 h-3 text-amber-600" />}
                       </button>
                     )}
-                    {onEditInvoice && (
+                    {onEditInvoice && isVisible('med_invoice_crud') && (
                       <button
                         onClick={() => onEditInvoice(inv)}
-                        className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg"
+                        className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg inline-flex items-center gap-0.5"
                         title="Edit Faktur"
                       >
                         <Edit3 className="w-4 h-4" />
+                        {isPremiumLocked('med_invoice_crud') && <Crown className="w-3 h-3 text-amber-600" />}
                       </button>
                     )}
-                    {onDeleteInvoice && (
+                    {onDeleteInvoice && isVisible('med_invoice_crud') && (
                       <button
-                        onClick={() => setDeletingInvoice(inv)}
-                        className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-lg"
+                        onClick={() => guardFeature('med_invoice_crud', () => setDeletingInvoice(inv))}
+                        className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-lg inline-flex items-center gap-0.5"
                         title="Hapus Faktur"
                       >
                         <Trash2 className="w-4 h-4" />
+                        {isPremiumLocked('med_invoice_crud') && <Crown className="w-3 h-3 text-amber-600" />}
                       </button>
                     )}
                   </div>
@@ -604,7 +637,20 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({
                               ? 'cashback_parcel'
                               : 'parcel_only');
                         const bClasses = getBenefitBadgeClasses(bType);
-                        if (!isReadOnly && onUpdateInvoiceBenefit) {
+                        if (!isReadOnly && onUpdateInvoiceBenefit && isVisible('med_customer_benefit_override')) {
+                          if (isPremiumLocked('med_customer_benefit_override')) {
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => guardFeature('med_customer_benefit_override')}
+                                title="Fitur Ubah Paket (Premium)"
+                                className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border shadow-2xs inline-flex items-center gap-1 ${bClasses.bg} ${bClasses.border}`}
+                              >
+                                <span>{getBenefitLabel(bType)}</span>
+                                <Crown className="w-2.5 h-2.5 text-amber-600" />
+                              </button>
+                            );
+                          }
                           return (
                             <select
                               value={bType}
@@ -655,13 +701,14 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({
                     <td className="py-3 px-4 text-center whitespace-nowrap">
                       <div className="inline-flex flex-col items-center gap-1">
                         {getStatusBadge(inv.claimStatus)}
-                        {!isReadOnly && inv.claimStatus !== 'disbursed' && (onOpenDisbursementModal || onUpdateStatus) ? (
+                        {!isReadOnly && inv.claimStatus !== 'disbursed' && isVisible('med_disbursement_process') && (onOpenDisbursementModal || onUpdateStatus) ? (
                           <button
                             onClick={() => onOpenDisbursementModal ? onOpenDisbursementModal(inv) : onUpdateStatus?.(inv.id, 'disbursed')}
-                            className="text-[10px] text-emerald-700 hover:underline font-semibold"
+                            className="text-[10px] text-emerald-700 hover:underline font-semibold inline-flex items-center gap-0.5"
                             title="Proses serah terima cashback dengan bukti foto & tanda tangan"
                           >
-                            Proses Cair
+                            <span>Proses Cair</span>
+                            {isPremiumLocked('med_disbursement_process') && <Crown className="w-2.5 h-2.5 text-amber-600" />}
                           </button>
                         ) : inv.claimStatus === 'disbursed' ? (
                           <span className="text-[10px] text-slate-400">
@@ -674,29 +721,34 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({
                     {/* Actions */}
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          onClick={() => onViewReceipt(inv)}
-                          title="Cetak & Bagikan Bukti Struk Transparan"
-                          className="p-1.5 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-md transition-colors"
-                        >
-                          <Receipt className="w-4 h-4" />
-                        </button>
-                        {!isReadOnly && onEditInvoice && (
+                        {isVisible('med_single_receipt') && (
+                          <button
+                            onClick={() => onViewReceipt(inv)}
+                            title="Cetak & Bagikan Bukti Struk Transparan"
+                            className="p-1.5 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-md transition-colors inline-flex items-center gap-0.5"
+                          >
+                            <Receipt className="w-4 h-4" />
+                            {isPremiumLocked('med_single_receipt') && <Crown className="w-3 h-3 text-amber-600" />}
+                          </button>
+                        )}
+                        {!isReadOnly && onEditInvoice && isVisible('med_invoice_crud') && (
                           <button
                             onClick={() => onEditInvoice(inv)}
                             title="Edit Faktur"
-                            className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors"
+                            className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors inline-flex items-center gap-0.5"
                           >
                             <Edit3 className="w-4 h-4" />
+                            {isPremiumLocked('med_invoice_crud') && <Crown className="w-3 h-3 text-amber-600" />}
                           </button>
                         )}
-                        {!isReadOnly && onDeleteInvoice && (
+                        {!isReadOnly && onDeleteInvoice && isVisible('med_invoice_crud') && (
                           <button
-                            onClick={() => setDeletingInvoice(inv)}
+                            onClick={() => guardFeature('med_invoice_crud', () => setDeletingInvoice(inv))}
                             title="Hapus Faktur"
-                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors"
+                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors inline-flex items-center gap-0.5"
                           >
                             <Trash2 className="w-4 h-4" />
+                            {isPremiumLocked('med_invoice_crud') && <Crown className="w-3 h-3 text-amber-600" />}
                           </button>
                         )}
                       </div>

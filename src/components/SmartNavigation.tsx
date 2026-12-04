@@ -18,9 +18,12 @@ import {
   UserCheck,
   Bell,
   AlertCircle,
+  Crown,
+  Terminal,
 } from 'lucide-react';
 import { ActiveTab, AppRole, AppTheme, NavPosition } from '../types/cashback';
 import { PWAInstallButton } from './PWAInstallPrompt';
+import { useFeatureGate } from '../context/FeatureGateContext';
 
 interface SmartNavigationProps {
   activeTab: ActiveTab;
@@ -45,6 +48,8 @@ interface SmartNavigationProps {
   onOpenCancelApprovals?: () => void;
   unreadNotificationsCount?: number;
   onOpenNotifications?: () => void;
+  isDeveloperLoggedIn?: boolean;
+  onOpenDeveloperAction?: () => void;
   children: React.ReactNode;
 }
 
@@ -290,8 +295,12 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
   onOpenCancelApprovals,
   unreadNotificationsCount = 0,
   onOpenNotifications,
+  isDeveloperLoggedIn = false,
+  onOpenDeveloperAction,
   children,
 }) => {
+  const { isVisible, isPremiumLocked, isAllowed, guardFeature } = useFeatureGate();
+
   // Mobile drawer state (for sidebar mode on mobile)
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   // Collapsible sidebar state on desktop (md+)
@@ -336,49 +345,85 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
   // Mobile drawer always uses full neat expanded layout
   const showCollapsed = isSidebarCollapsed && !isMobileMenuOpen;
 
-  const allNavItems: { id: ActiveTab; label: string; shortLabel: string; icon: React.ReactNode; badge?: number; description?: string }[] = [
-    { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: <BarChart3 className="w-4 h-4" />, description: 'Ringkasan & tren omset' },
-    { id: 'top10', label: '10 Besar Tertinggi', shortLabel: 'Top 10', icon: <Trophy className="w-4 h-4" />, description: 'Podium reward konsumen' },
-    { id: 'invoices', label: 'Rekap Faktur', shortLabel: 'Faktur', icon: <FileSpreadsheet className="w-4 h-4" />, badge: totalInvoicesCount, description: 'Riwayat data pembelian' },
-    { id: 'payout_records', label: 'Penerimaan Cashback', shortLabel: 'Penerimaan', icon: <CheckCircle2 className="w-4 h-4" />, description: 'Rekap serah terima & bukti' },
-    { id: 'customers', label: 'Rekap Konsumen', shortLabel: 'Konsumen', icon: <Users className="w-4 h-4" />, description: 'Akumulasi saldo per orang' },
-    { id: 'master_customers', label: 'Master Konsumen', shortLabel: 'Master', icon: <Contact className="w-4 h-4" />, badge: totalMasterCustomersCount, description: 'Database pelanggan & bank' },
-    { id: 'settings', label: 'Pengaturan', shortLabel: 'Pengaturan', icon: <SettingsIcon className="w-4 h-4" />, description: 'Aturan persen cashback & usaha' },
+  const TAB_FEATURE_IDS: Record<ActiveTab, string> = {
+    dashboard: 'tab_dashboard',
+    top10: 'tab_top10',
+    invoices: 'tab_invoices',
+    payout_records: 'tab_payout_records',
+    customers: 'tab_customers',
+    master_customers: 'tab_master_customers',
+    settings: 'tab_settings',
+  };
+
+  const allNavItems: { id: ActiveTab; featureId: string; label: string; shortLabel: string; icon: React.ReactNode; badge?: number; description?: string }[] = [
+    { id: 'dashboard', featureId: 'tab_dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: <BarChart3 className="w-4 h-4" />, description: 'Ringkasan & tren omset' },
+    { id: 'top10', featureId: 'tab_top10', label: '10 Besar Tertinggi', shortLabel: 'Top 10', icon: <Trophy className="w-4 h-4" />, description: 'Podium reward konsumen' },
+    { id: 'invoices', featureId: 'tab_invoices', label: 'Rekap Faktur', shortLabel: 'Faktur', icon: <FileSpreadsheet className="w-4 h-4" />, badge: totalInvoicesCount, description: 'Riwayat data pembelian' },
+    { id: 'payout_records', featureId: 'tab_payout_records', label: 'Penerimaan Cashback', shortLabel: 'Penerimaan', icon: <CheckCircle2 className="w-4 h-4" />, description: 'Rekap serah terima & bukti' },
+    { id: 'customers', featureId: 'tab_customers', label: 'Rekap Konsumen', shortLabel: 'Konsumen', icon: <Users className="w-4 h-4" />, description: 'Akumulasi saldo per orang' },
+    { id: 'master_customers', featureId: 'tab_master_customers', label: 'Master Konsumen', shortLabel: 'Master', icon: <Contact className="w-4 h-4" />, badge: totalMasterCustomersCount, description: 'Database pelanggan & bank' },
+    { id: 'settings', featureId: 'tab_settings', label: 'Pengaturan', shortLabel: 'Pengaturan', icon: <SettingsIcon className="w-4 h-4" />, description: 'Aturan persen cashback & usaha' },
   ];
 
-  // Mode Petugas dapat melihat semua halaman kecuali Pengaturan (akses halaman lain hanya lihat)
-  const navItems = appRole === 'admin'
+  // Mode Petugas dapat melihat semua halaman kecuali Pengaturan, serta sembunyikan tab yang dinonaktifkan Developer
+  const navItems = (appRole === 'admin'
     ? allNavItems
-    : allNavItems.filter((item) => item.id !== 'settings');
+    : allNavItems.filter((item) => item.id !== 'settings')
+  ).filter((item) => isVisible(item.featureId));
 
   const activeNavItem = navItems.find((n) => n.id === activeTab) || navItems[0];
 
+  const canShowNotifications = isVisible('mod_notifications') && Boolean(onOpenNotifications);
+  const canShowAbout = isVisible('mic_about_modal') && Boolean(onOpenAbout);
+  const canShowAdminSwitch = isVisible('med_admin_role');
+  const canShowCancelAlerts = appRole === 'admin' && pendingCancelCount > 0 && Boolean(onOpenCancelApprovals) && isVisible('med_cancel_workflow');
+  const canShowPwaInstall = isVisible('mic_pwa_install');
+  const canCollapseSidebar = isAllowed('mic_sidebar_collapse');
+
+  const mobileBottomQuickTabs = (
+    [
+      { id: 'dashboard', label: 'Beranda', icon: <BarChart3 className="w-4 h-4" /> },
+      { id: 'invoices', label: 'Faktur', icon: <FileSpreadsheet className="w-4 h-4" /> },
+      { id: 'payout_records', label: 'Terima', icon: <CheckCircle2 className="w-4 h-4" /> },
+      { id: 'customers', label: 'Konsumen', icon: <Users className="w-4 h-4" /> },
+    ] as const
+  ).filter((t) => isVisible(TAB_FEATURE_IDS[t.id]));
+
   const renderNotificationBellButton = (size: 'mobile' | 'desktop') => {
-    if (!onOpenNotifications) return null;
+    if (!canShowNotifications || !onOpenNotifications) return null;
     const hasUnread = unreadNotificationsCount > 0;
+    const isLocked = isPremiumLocked('mod_notifications');
     return (
       <button
         type="button"
         onClick={onOpenNotifications}
         title={
-          hasUnread
-            ? `${unreadNotificationsCount} notifikasi transaksi belum dibaca`
-            : 'Lihat semua notifikasi transaksi'
+          isLocked
+            ? 'Pusat Notifikasi Real-Time (Fitur Premium)'
+            : hasUnread
+              ? `${unreadNotificationsCount} notifikasi transaksi belum dibaca`
+              : 'Lihat semua notifikasi transaksi'
         }
         aria-label="Notifikasi Transaksi"
         className={`relative flex items-center justify-center border rounded-xl active:scale-95 transition-all shrink-0 ${
           size === 'mobile' ? 'w-10 h-10' : 'w-9 h-9'
         } ${
-          hasUnread
-            ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100 shadow-xs'
-            : 'bg-slate-50 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 border-slate-200/80'
+          isLocked
+            ? 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100'
+            : hasUnread
+              ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100 shadow-xs'
+              : 'bg-slate-50 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 border-slate-200/80'
         }`}
       >
         <Bell className="w-4 h-4" />
-        {hasUnread && (
-          <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-mono font-bold flex items-center justify-center ring-2 ring-white shadow-xs tabular-nums">
-            {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
-          </span>
+        {isLocked ? (
+          <Crown className="w-3 h-3 text-amber-600 absolute -top-1 -right-1 bg-white rounded-full p-[1px] ring-1 ring-amber-300" />
+        ) : (
+          hasUnread && (
+            <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-mono font-bold flex items-center justify-center ring-2 ring-white shadow-xs tabular-nums">
+              {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+            </span>
+          )
         )}
       </button>
     );
@@ -429,7 +474,7 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {appRole === 'admin' && pendingCancelCount > 0 && onOpenCancelApprovals && (
+              {canShowCancelAlerts && (
                 <button
                   type="button"
                   onClick={onOpenCancelApprovals}
@@ -441,38 +486,40 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={appRole === 'admin' ? onSwitchToPetugas : onOpenAdminPinModal}
-                title={
-                  appRole === 'admin'
-                    ? isSuperUser
-                      ? 'Mode Super User Aktif (Waktu penginputan tanggal & jam terlihat) — Klik untuk kunci ke Mode Petugas'
-                      : 'Kunci dan kembali ke Mode Petugas'
-                    : 'Masuk ke Mode Admin (PIN)'
-                }
-                className={`h-10 px-2.5 flex items-center gap-1 text-[11px] font-bold rounded-xl border active:scale-95 transition-all ${
-                  appRole === 'admin'
-                    ? isSuperUser
-                      ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
-                      : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-                    : 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
-                }`}
-              >
-                {appRole === 'admin' ? (
-                  <>
-                    <ShieldCheck className={`w-3.5 h-3.5 shrink-0 ${isSuperUser ? 'text-amber-600' : 'text-emerald-600'}`} />
-                    <span>{isSuperUser ? 'Super' : 'Admin'}</span>
-                  </>
-                ) : (
-                  <>
-                    <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    <span>Admin</span>
-                  </>
-                )}
-              </button>
+              {canShowAdminSwitch && (
+                <button
+                  type="button"
+                  onClick={appRole === 'admin' ? onSwitchToPetugas : onOpenAdminPinModal}
+                  title={
+                    appRole === 'admin'
+                      ? isSuperUser
+                        ? 'Mode Super User Aktif (Waktu penginputan tanggal & jam terlihat) — Klik untuk kunci ke Mode Petugas'
+                        : 'Kunci dan kembali ke Mode Petugas'
+                      : 'Masuk ke Mode Admin (PIN)'
+                  }
+                  className={`h-10 px-2.5 flex items-center gap-1 text-[11px] font-bold rounded-xl border active:scale-95 transition-all ${
+                    appRole === 'admin'
+                      ? isSuperUser
+                        ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                      : 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                  }`}
+                >
+                  {appRole === 'admin' ? (
+                    <>
+                      <ShieldCheck className={`w-3.5 h-3.5 shrink-0 ${isSuperUser ? 'text-amber-600' : 'text-emerald-600'}`} />
+                      <span>{isSuperUser ? 'Super' : 'Admin'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>Admin</span>
+                    </>
+                  )}
+                </button>
+              )}
 
-              {onOpenAbout && (
+              {canShowAbout && onOpenAbout && (
                 <button
                   type="button"
                   onClick={onOpenAbout}
@@ -520,20 +567,22 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
           <div aria-hidden="true" className="pointer-events-none absolute bottom-3 right-[5px] w-2.5 h-2.5 border-b-2 border-r-2 border-emerald-500/60 rounded-br-sm" />
 
           {/* Floating Border-Seam Collapse Toggle on Desktop (Never covers company name or logo) */}
-          <button
-            type="button"
-            onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-            className="hidden md:flex absolute -right-3.5 top-8 z-30 w-7 h-7 rounded-full bg-white border-2 border-emerald-500/80 shadow-md items-center justify-center text-emerald-700 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 hover:scale-110 active:scale-95 transition-all duration-200 group"
-            title={isSidebarCollapsed ? 'Perlebar Sidebar' : 'Kecilkan Sidebar'}
-            aria-label={isSidebarCollapsed ? 'Perlebar Sidebar' : 'Kecilkan Sidebar'}
-          >
-            <span aria-hidden="true" className="absolute -inset-1 rounded-full border border-emerald-400/50 animate-sidebar-aura pointer-events-none" />
-            {isSidebarCollapsed ? (
-              <ChevronRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
-            ) : (
-              <ChevronLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
-            )}
-          </button>
+          {canCollapseSidebar && (
+            <button
+              type="button"
+              onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+              className="hidden md:flex absolute -right-3.5 top-8 z-30 w-7 h-7 rounded-full bg-white border-2 border-emerald-500/80 shadow-md items-center justify-center text-emerald-700 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 hover:scale-110 active:scale-95 transition-all duration-200 group"
+              title={isSidebarCollapsed ? 'Perlebar Sidebar' : 'Kecilkan Sidebar'}
+              aria-label={isSidebarCollapsed ? 'Perlebar Sidebar' : 'Kecilkan Sidebar'}
+            >
+              <span aria-hidden="true" className="absolute -inset-1 rounded-full border border-emerald-400/50 animate-sidebar-aura pointer-events-none" />
+              {isSidebarCollapsed ? (
+                <ChevronRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+              ) : (
+                <ChevronLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
+              )}
+            </button>
+          )}
 
           {/* Top Brand & Navigation Section */}
           <div className="flex-1 min-h-0 flex flex-col">
@@ -602,6 +651,7 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
             <nav className={`flex-1 min-h-0 overflow-y-auto scrollbar-none ${showCollapsed ? 'px-2 py-2.5 space-y-1.5' : 'p-3 space-y-1'}`}>
               {navItems.map((item) => {
                 const isActive = activeTab === item.id;
+                const locked = isPremiumLocked(item.featureId);
                 return (
                   <button
                     key={item.id}
@@ -610,7 +660,7 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                       setActiveTab(item.id);
                       setIsMobileMenuOpen(false);
                     }}
-                    title={`${item.label}${item.description ? ` — ${item.description}` : ''}`}
+                    title={`${item.label}${locked ? ' (Premium Terkunci)' : ''}${item.description ? ` — ${item.description}` : ''}`}
                     className={`relative w-full overflow-hidden rounded-xl font-semibold transition-all duration-200 group border ${
                       showCollapsed
                         ? 'flex flex-col items-center justify-center gap-1 px-1.5 py-2'
@@ -649,7 +699,7 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                       }`}
                     >
                       {item.icon}
-                      {showCollapsed && typeof item.badge === 'number' && (
+                      {showCollapsed && typeof item.badge === 'number' && !locked && (
                         <span
                           className={`absolute -top-1 -right-2 min-w-[18px] h-4 px-1 rounded-full text-[9px] font-mono font-bold tabular-nums flex items-center justify-center border shadow-2xs ${
                             isActive
@@ -659,6 +709,9 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                         >
                           {item.badge > 99 ? '99+' : item.badge}
                         </span>
+                      )}
+                      {showCollapsed && locked && (
+                        <Crown className="w-3 h-3 text-amber-500 absolute -top-1 -right-1.5" />
                       )}
                     </span>
 
@@ -674,14 +727,18 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                     ) : (
                       <div className="flex-1 text-left truncate flex items-center justify-between gap-2">
                         <span className="truncate">{item.label}</span>
-                        {typeof item.badge === 'number' && (
-                          <span
-                            className={`text-[11px] px-1.5 py-0.5 rounded-full font-mono tabular-nums ${
-                              isActive ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30' : 'bg-slate-200/80 text-slate-700'
-                            }`}
-                          >
-                            {item.badge}
-                          </span>
+                        {locked ? (
+                          <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        ) : (
+                          typeof item.badge === 'number' && (
+                            <span
+                              className={`text-[11px] px-1.5 py-0.5 rounded-full font-mono tabular-nums ${
+                                isActive ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30' : 'bg-slate-200/80 text-slate-700'
+                              }`}
+                            >
+                              {item.badge}
+                            </span>
+                          )
                         )}
                       </div>
                     )}
@@ -696,11 +753,11 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
             {/* Role Mode Switcher (Admin Full Akses vs Petugas Pencairan) */}
             {appRole === 'admin' ? (
               <div className="space-y-1.5">
-                {pendingCancelCount > 0 && onOpenCancelApprovals && (
+                {canShowCancelAlerts && (
                   <button
                     type="button"
                     onClick={() => {
-                      onOpenCancelApprovals();
+                      onOpenCancelApprovals?.();
                       setIsMobileMenuOpen(false);
                     }}
                     title={`${pendingCancelCount} pengajuan pembatalan menunggu ACC`}
@@ -718,69 +775,81 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSwitchToPetugas();
-                    setIsMobileMenuOpen(false);
-                  }}
-                  title={
-                    isSuperUser
-                      ? 'Mode Super User Aktif (Waktu penginputan tanggal & jam terlihat) — Klik untuk kunci ke Mode Petugas'
-                      : 'Mode Admin Aktif — Klik untuk beralih ke Mode Petugas'
-                  }
-                  className={`w-full py-1.5 px-2 text-[11px] font-bold rounded-lg border transition-colors flex items-center ${
-                    isSuperUser
-                      ? 'text-amber-950 bg-amber-50 hover:bg-amber-100 border-amber-300'
-                      : 'text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border-emerald-300'
-                  } ${showCollapsed ? 'justify-center gap-1 text-[10px]' : 'justify-between px-2.5'}`}
-                >
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <ShieldCheck className={`w-3.5 h-3.5 shrink-0 ${isSuperUser ? 'text-amber-600' : 'text-emerald-700'}`} />
-                    <span className="truncate">
-                      {showCollapsed ? (isSuperUser ? 'Super' : 'Admin') : isSuperUser ? 'Super User' : 'Mode Admin'}
+                {canShowAdminSwitch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSwitchToPetugas();
+                      setIsMobileMenuOpen(false);
+                    }}
+                    title={
+                      isSuperUser
+                        ? 'Mode Super User Aktif (Waktu penginputan tanggal & jam terlihat) — Klik untuk kunci ke Mode Petugas'
+                        : 'Mode Admin Aktif — Klik untuk beralih ke Mode Petugas'
+                    }
+                    className={`w-full py-1.5 px-2 text-[11px] font-bold rounded-lg border transition-colors flex items-center ${
+                      isSuperUser
+                        ? 'text-amber-950 bg-amber-50 hover:bg-amber-100 border-amber-300'
+                        : 'text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border-emerald-300'
+                    } ${showCollapsed ? 'justify-center gap-1 text-[10px]' : 'justify-between px-2.5'}`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <ShieldCheck className={`w-3.5 h-3.5 shrink-0 ${isSuperUser ? 'text-amber-600' : 'text-emerald-700'}`} />
+                      <span className="truncate">
+                        {showCollapsed ? (isSuperUser ? 'Super' : 'Admin') : isSuperUser ? 'Super User' : 'Mode Admin'}
+                      </span>
                     </span>
-                  </span>
-                  {!showCollapsed && (
-                    <span className={`text-[10px] font-semibold bg-white px-1.5 py-0.5 rounded border ${isSuperUser ? 'text-amber-700 border-amber-200' : 'text-emerald-700 border-emerald-200'}`}>
-                      Kunci
-                    </span>
-                  )}
-                </button>
+                    {!showCollapsed && (
+                      <span className={`text-[10px] font-semibold bg-white px-1.5 py-0.5 rounded border ${isSuperUser ? 'text-amber-700 border-amber-200' : 'text-emerald-700 border-emerald-200'}`}>
+                        Kunci
+                      </span>
+                    )}
+                  </button>
+                )}
               </div>
             ) : (
-              <div className="space-y-1.5">
-                {!showCollapsed && (
-                  <div className="px-2.5 py-1.5 rounded-lg bg-slate-100 border border-slate-200 flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
-                    <UserCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span className="truncate">Mode Petugas (Pencairan & Lihat)</span>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenAdminPinModal();
-                    setIsMobileMenuOpen(false);
-                  }}
-                  title="Masuk ke Mode Admin dengan PIN"
-                  className={`w-full py-1.5 px-2 text-[11px] font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors flex items-center shadow-2xs ${
-                    showCollapsed ? 'justify-center gap-1 text-[10px]' : 'justify-center gap-1.5 px-2.5'
-                  }`}
-                >
-                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>{showCollapsed ? 'Admin' : 'Masuk Mode Admin'}</span>
-                </button>
-              </div>
+              canShowAdminSwitch && (
+                <div className="space-y-1.5">
+                  {!showCollapsed && (
+                    <div className="px-2.5 py-1.5 rounded-lg bg-slate-100 border border-slate-200 flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                      <UserCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span className="truncate">Mode Petugas (Pencairan & Lihat)</span>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenAdminPinModal();
+                      setIsMobileMenuOpen(false);
+                    }}
+                    title="Masuk ke Mode Admin dengan PIN"
+                    className={`w-full py-1.5 px-2 text-[11px] font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors flex items-center shadow-2xs ${
+                      showCollapsed ? 'justify-center gap-1 text-[10px]' : 'justify-center gap-1.5 px-2.5'
+                    }`}
+                  >
+                    <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>{showCollapsed ? 'Admin' : 'Masuk Mode Admin'}</span>
+                  </button>
+                </div>
+              )
             )}
 
             {/* PWA Install Button */}
-            {!showCollapsed && (
-              <div>
+            {!showCollapsed && canShowPwaInstall && (
+              <div
+                onClickCapture={(e) => {
+                  if (isPremiumLocked('mic_pwa_install')) {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    guardFeature('mic_pwa_install');
+                  }
+                }}
+              >
                 <PWAInstallButton className="w-full justify-center" variant="chip" />
               </div>
             )}
 
-            {onOpenAbout && (
+            {canShowAbout && onOpenAbout && (
               <button
                 type="button"
                 onClick={() => {
@@ -798,6 +867,30 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                 </span>
                 {!showCollapsed && (
                   <span className="text-[10px] text-slate-400 font-medium">&copy; Denuda</span>
+                )}
+              </button>
+            )}
+
+            {onOpenDeveloperAction && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenDeveloperAction();
+                  setIsMobileMenuOpen(false);
+                }}
+                title={isDeveloperLoggedIn ? 'Buka Halaman Kontrol Developer' : 'Login Mode Developer'}
+                className={`w-full py-1.5 px-2 text-[11px] font-semibold rounded-lg border transition-colors flex items-center ${
+                  isDeveloperLoggedIn
+                    ? 'bg-slate-900 text-emerald-300 border-slate-800 hover:bg-slate-800'
+                    : 'bg-white text-slate-600 hover:text-slate-900 border-slate-200 hover:bg-slate-100'
+                } ${showCollapsed ? 'justify-center gap-1 text-[10px]' : 'justify-between px-2.5'}`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Terminal className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  <span>{showCollapsed ? 'Dev' : isDeveloperLoggedIn ? 'Console Dev' : 'Mode Developer'}</span>
+                </span>
+                {!showCollapsed && isDeveloperLoggedIn && (
+                  <span className="text-[10px] font-bold text-emerald-400">Aktif</span>
                 )}
               </button>
             )}
@@ -821,7 +914,7 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {appRole === 'admin' && pendingCancelCount > 0 && onOpenCancelApprovals && (
+              {canShowCancelAlerts && (
                 <button
                   type="button"
                   onClick={onOpenCancelApprovals}
@@ -849,14 +942,7 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
           <div aria-hidden="true" className="pointer-events-none absolute top-[4px] left-2 w-2 h-2 border-t-2 border-l-2 border-emerald-500/60 rounded-tl-[2px]" />
           <div aria-hidden="true" className="pointer-events-none absolute top-[4px] right-2 w-2 h-2 border-t-2 border-r-2 border-emerald-500/60 rounded-tr-[2px]" />
 
-          {(
-            [
-              { id: 'dashboard', label: 'Beranda', icon: <BarChart3 className="w-4 h-4" /> },
-              { id: 'invoices', label: 'Faktur', icon: <FileSpreadsheet className="w-4 h-4" /> },
-              { id: 'payout_records', label: 'Terima', icon: <CheckCircle2 className="w-4 h-4" /> },
-              { id: 'customers', label: 'Konsumen', icon: <Users className="w-4 h-4" /> },
-            ] as const
-          ).map((tab) => {
+          {mobileBottomQuickTabs.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
               <button
@@ -973,7 +1059,7 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
 
               {/* Action Zone */}
               <div className="flex items-center gap-2 shrink-0">
-                {appRole === 'admin' && pendingCancelCount > 0 && onOpenCancelApprovals && (
+                {canShowCancelAlerts && (
                   <button
                     type="button"
                     onClick={onOpenCancelApprovals}
@@ -985,40 +1071,53 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={appRole === 'admin' ? onSwitchToPetugas : onOpenAdminPinModal}
-                  title={
-                    appRole === 'admin' && isSuperUser
-                      ? 'Mode Super User Aktif (Waktu penginputan tanggal & jam terlihat) — Klik untuk kunci ke Mode Petugas'
-                      : undefined
-                  }
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-lg border transition-colors ${
-                    appRole === 'admin'
-                      ? isSuperUser
-                        ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
-                        : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-                      : 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
-                  }`}
-                >
-                  {appRole === 'admin' ? (
-                    <>
-                      <ShieldCheck className={`w-3.5 h-3.5 ${isSuperUser ? 'text-amber-600' : 'text-emerald-600'}`} />
-                      <span>{isSuperUser ? 'Super User' : 'Mode Admin'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Lock className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Masuk Admin</span>
-                    </>
-                  )}
-                </button>
+                {canShowAdminSwitch && (
+                  <button
+                    type="button"
+                    onClick={appRole === 'admin' ? onSwitchToPetugas : onOpenAdminPinModal}
+                    title={
+                      appRole === 'admin' && isSuperUser
+                        ? 'Mode Super User Aktif (Waktu penginputan tanggal & jam terlihat) — Klik untuk kunci ke Mode Petugas'
+                        : undefined
+                    }
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-lg border transition-colors ${
+                      appRole === 'admin'
+                        ? isSuperUser
+                          ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                        : 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                    }`}
+                  >
+                    {appRole === 'admin' ? (
+                      <>
+                        <ShieldCheck className={`w-3.5 h-3.5 ${isSuperUser ? 'text-amber-600' : 'text-emerald-600'}`} />
+                        <span>{isSuperUser ? 'Super User' : 'Mode Admin'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Masuk Admin</span>
+                      </>
+                    )}
+                  </button>
+                )}
 
-                <div className="hidden sm:block">
-                  <PWAInstallButton variant="chip" />
-                </div>
+                {canShowPwaInstall && (
+                  <div
+                    className="hidden sm:block"
+                    onClickCapture={(e) => {
+                      if (isPremiumLocked('mic_pwa_install')) {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        guardFeature('mic_pwa_install');
+                      }
+                    }}
+                  >
+                    <PWAInstallButton variant="chip" />
+                  </div>
+                )}
 
-                {onOpenAbout && (
+                {canShowAbout && onOpenAbout && (
                   <button
                     type="button"
                     onClick={onOpenAbout}
@@ -1105,7 +1204,7 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {appRole === 'admin' && pendingCancelCount > 0 && onOpenCancelApprovals && (
+            {canShowCancelAlerts && (
               <button
                 type="button"
                 onClick={onOpenCancelApprovals}
@@ -1116,38 +1215,51 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                 <span>{pendingCancelCount}</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={appRole === 'admin' ? onSwitchToPetugas : onOpenAdminPinModal}
-              title={
-                appRole === 'admin' && isSuperUser
-                  ? 'Mode Super User Aktif (Waktu penginputan tanggal & jam terlihat) — Klik untuk kunci ke Mode Petugas'
-                  : undefined
-              }
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-lg border transition-colors ${
-                appRole === 'admin'
-                  ? isSuperUser
-                    ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
-                    : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-                  : 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
-              }`}
-            >
-              {appRole === 'admin' ? (
-                <>
-                  <ShieldCheck className={`w-3.5 h-3.5 ${isSuperUser ? 'text-amber-600' : 'text-emerald-600'}`} />
-                  <span>{isSuperUser ? 'Super User' : 'Admin'}</span>
-                </>
-              ) : (
-                <>
-                  <Lock className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Masuk Admin</span>
-                </>
-              )}
-            </button>
-            <div className="hidden sm:block">
-              <PWAInstallButton variant="chip" />
-            </div>
-            {onOpenAbout && (
+            {canShowAdminSwitch && (
+              <button
+                type="button"
+                onClick={appRole === 'admin' ? onSwitchToPetugas : onOpenAdminPinModal}
+                title={
+                  appRole === 'admin' && isSuperUser
+                    ? 'Mode Super User Aktif (Waktu penginputan tanggal & jam terlihat) — Klik untuk kunci ke Mode Petugas'
+                    : undefined
+                }
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-lg border transition-colors ${
+                  appRole === 'admin'
+                    ? isSuperUser
+                      ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                    : 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                }`}
+              >
+                {appRole === 'admin' ? (
+                  <>
+                    <ShieldCheck className={`w-3.5 h-3.5 ${isSuperUser ? 'text-amber-600' : 'text-emerald-600'}`} />
+                    <span>{isSuperUser ? 'Super User' : 'Admin'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Masuk Admin</span>
+                  </>
+                )}
+              </button>
+            )}
+            {canShowPwaInstall && (
+              <div
+                className="hidden sm:block"
+                onClickCapture={(e) => {
+                  if (isPremiumLocked('mic_pwa_install')) {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    guardFeature('mic_pwa_install');
+                  }
+                }}
+              >
+                <PWAInstallButton variant="chip" />
+              </div>
+            )}
+            {canShowAbout && onOpenAbout && (
               <button
                 type="button"
                 onClick={onOpenAbout}

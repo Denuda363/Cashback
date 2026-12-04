@@ -20,6 +20,7 @@ import {
   Minimize2,
   RefreshCw,
   Download,
+  Crown,
 } from 'lucide-react';
 import { Invoice, PayoutMethod, CustomerSummary } from '../types/cashback';
 import { formatRupiah } from '../utils/cashbackCalculator';
@@ -33,6 +34,7 @@ import {
   getTodayLocalYmd,
   downloadProofPhoto,
 } from '../utils/storage';
+import { useFeatureGate } from '../context/FeatureGateContext';
 
 export interface CustomerDisbursementData {
   disbursedDate: string;
@@ -78,6 +80,18 @@ export const DisbursementModal: React.FC<DisbursementModalProps> = ({
   onConfirmCustomerDisbursement,
   onConfirmInvoiceDisbursement,
 }) => {
+  const { isVisible, isAllowed, isPremiumLocked, guardFeature, openPremiumModal } = useFeatureGate();
+  const showCameraSection = isVisible('med_disbursement_camera');
+  const allowCameraSection = isAllowed('med_disbursement_camera');
+  const cameraPremiumLocked = isPremiumLocked('med_disbursement_camera');
+
+  const showSignatureSection = isVisible('med_disbursement_signature');
+  const allowSignatureSection = isAllowed('med_disbursement_signature');
+  const signaturePremiumLocked = isPremiumLocked('med_disbursement_signature');
+
+  const showProofDownload = isVisible('mic_proof_photo_download');
+  const proofDownloadPremiumLocked = isPremiumLocked('mic_proof_photo_download');
+
   // Determine customer vs invoice mode
   const isCustomerMode = Boolean(customer);
   const targetName = customer ? customer.customerName : (invoice?.customerName || '');
@@ -655,7 +669,7 @@ export const DisbursementModal: React.FC<DisbursementModalProps> = ({
 
     // Get signature data URL if drawn
     let signatureDataUrl: string | undefined = undefined;
-    if (hasSignature) {
+    if (allowSignatureSection && hasSignature) {
       if (signatureDataUrlRef.current) {
         signatureDataUrl = signatureDataUrlRef.current;
       } else if (canvasRef.current) {
@@ -663,6 +677,7 @@ export const DisbursementModal: React.FC<DisbursementModalProps> = ({
       }
     }
 
+    const effectiveProofPhoto = allowCameraSection ? proofPhoto || undefined : undefined;
     const nowISO = new Date().toISOString();
 
     if (isCustomerMode && customer && onConfirmCustomerDisbursement) {
@@ -672,7 +687,7 @@ export const DisbursementModal: React.FC<DisbursementModalProps> = ({
         payoutMethod,
         recipientName: recipientName.trim(),
         disbursedBy: trimmedOfficer,
-        disbursementProofPhoto: proofPhoto || undefined,
+        disbursementProofPhoto: effectiveProofPhoto,
         disbursementSignature: signatureDataUrl,
         disbursementNotes: disbursementNotes.trim(),
         totalCashbackPaid: amountToDisburse,
@@ -687,7 +702,7 @@ export const DisbursementModal: React.FC<DisbursementModalProps> = ({
         payoutMethod,
         recipientName: recipientName.trim(),
         disbursedBy: trimmedOfficer,
-        disbursementProofPhoto: proofPhoto || undefined,
+        disbursementProofPhoto: effectiveProofPhoto,
         disbursementSignature: signatureDataUrl,
         disbursementNotes: disbursementNotes.trim(),
       });
@@ -929,174 +944,228 @@ export const DisbursementModal: React.FC<DisbursementModalProps> = ({
             </div>
 
             {/* Foto Bukti Penerimaan: Ambil Foto Langsung ATAU Upload Foto */}
-            <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 font-bold text-slate-900 text-xs">
-                  <Camera className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Foto Bukti Serah Terima Tunai</span>
-                </div>
-                {proofPhoto && (
+            {showCameraSection && (
+              cameraPremiumLocked ? (
+                <div className="p-3.5 bg-amber-50/80 rounded-xl border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="p-2 rounded-lg bg-amber-100 text-amber-700 shrink-0">
+                      <Crown className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-amber-950">
+                        Foto Bukti Serah Terima Tunai (Fitur Premium)
+                      </div>
+                      <p className="text-[11px] text-amber-800">
+                        Aktifkan lisensi untuk mengambil foto langsung atau mengunggah bukti serah terima.
+                      </p>
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setProofPhoto(null)}
-                    className="text-[11px] text-rose-600 hover:text-rose-700 flex items-center gap-1 font-semibold shrink-0"
+                    onClick={() => openPremiumModal('med_disbursement_camera')}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shrink-0 transition-colors"
                   >
-                    <Trash2 className="w-3.5 h-3.5" /> Hapus Foto
+                    Aktivasi Premium
                   </button>
-                )}
-              </div>
+                </div>
+              ) : (
+                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-bold text-slate-900 text-xs">
+                      <Camera className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>Foto Bukti Serah Terima Tunai</span>
+                    </div>
+                    {proofPhoto && (
+                      <button
+                        type="button"
+                        onClick={() => setProofPhoto(null)}
+                        className="text-[11px] text-rose-600 hover:text-rose-700 flex items-center gap-1 font-semibold shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Hapus Foto
+                      </button>
+                    )}
+                  </div>
 
-              {/* Hidden Input 1: Direct device camera capture fallback */}
-              <input
-                ref={cameraInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handlePhotoSelect}
-                className="hidden"
-              />
-
-              {/* Hidden Input 2: Upload photo from gallery / file explorer (no capture attribute) */}
-              <input
-                ref={uploadInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handlePhotoSelect}
-                className="hidden"
-              />
-
-              {proofPhoto ? (
-                <div className="relative rounded-lg overflow-hidden border border-slate-200 bg-white p-2.5 flex flex-col sm:flex-row sm:items-center gap-3">
-                  <img
-                    src={proofPhoto}
-                    alt="Bukti Penerimaan"
-                    className="w-full sm:w-24 h-36 sm:h-24 object-cover rounded-lg border border-slate-200 cursor-pointer shrink-0"
-                    onClick={() => setPreviewPhoto(true)}
-                    title="Klik untuk perbesar"
+                  {/* Hidden Input 1: Direct device camera capture fallback */}
+                  <input
+                    ref={cameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handlePhotoSelect}
+                    className="hidden"
                   />
-                  <div className="flex-1 space-y-1.5 min-w-0">
-                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                      <span>Foto bukti berhasil disiapkan</span>
-                    </span>
-                    <p className="text-[11px] text-slate-500">
-                      Foto telah dikompres otomatis untuk efisiensi penyimpanan cloud.
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <button
-                        type="button"
+
+                  {/* Hidden Input 2: Upload photo from gallery / file explorer (no capture attribute) */}
+                  <input
+                    ref={uploadInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePhotoSelect}
+                    className="hidden"
+                  />
+
+                  {proofPhoto ? (
+                    <div className="relative rounded-lg overflow-hidden border border-slate-200 bg-white p-2.5 flex flex-col sm:flex-row sm:items-center gap-3">
+                      <img
+                        src={proofPhoto}
+                        alt="Bukti Penerimaan"
+                        className="w-full sm:w-24 h-36 sm:h-24 object-cover rounded-lg border border-slate-200 cursor-pointer shrink-0"
                         onClick={() => setPreviewPhoto(true)}
-                        className="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[11px] font-semibold text-emerald-800 flex items-center gap-1 transition-colors whitespace-nowrap"
+                        title="Klik untuk perbesar"
+                      />
+                      <div className="flex-1 space-y-1.5 min-w-0">
+                        <span className="text-xs font-bold text-slate-800 flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>Foto bukti berhasil disiapkan</span>
+                        </span>
+                        <p className="text-[11px] text-slate-500">
+                          Foto telah dikompres otomatis untuk efisiensi penyimpanan cloud.
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewPhoto(true)}
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[11px] font-semibold text-emerald-800 flex items-center gap-1 transition-colors whitespace-nowrap"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> Lihat Penuh
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openLiveCamera()}
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-[11px] font-semibold text-white flex items-center gap-1 transition-colors whitespace-nowrap"
+                          >
+                            <Camera className="w-3.5 h-3.5" /> Foto Ulang
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => uploadInputRef.current?.click()}
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[11px] font-semibold text-slate-700 flex items-center gap-1 transition-colors whitespace-nowrap"
+                          >
+                            <Upload className="w-3.5 h-3.5" /> Upload Ulang
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-3 sm:p-4 border-2 border-dashed border-slate-300 rounded-xl bg-white space-y-3">
+                      <div className="text-center space-y-0.5">
+                        <p className="text-xs font-bold text-slate-800">
+                          Pilih Cara Melampirkan Foto Bukti Serah Terima
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Ambil foto langsung dari kamera atau upload gambar dari galeri / file perangkat
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => openLiveCamera()}
+                          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-all whitespace-nowrap"
+                        >
+                          <Camera className="w-4 h-4 shrink-0" />
+                          <span>Ambil Foto Langsung</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => uploadInputRef.current?.click()}
+                          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 active:scale-[0.99] text-slate-800 border border-slate-300 text-xs font-bold flex items-center justify-center gap-2 transition-all whitespace-nowrap"
+                        >
+                          <Upload className="w-4 h-4 text-slate-600 shrink-0" />
+                          <span>Upload Foto</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            )}
+
+            {/* Tanda Tangan Elektronik Digital */}
+            {showSignatureSection && (
+              signaturePremiumLocked ? (
+                <div className="p-3.5 bg-amber-50/80 rounded-xl border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="p-2 rounded-lg bg-amber-100 text-amber-700 shrink-0">
+                      <Crown className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-amber-950">
+                        Tanda Tangan Elektronik Penerima (Fitur Premium)
+                      </div>
+                      <p className="text-[11px] text-amber-800">
+                        Aktifkan lisensi untuk mengaktifkan kanvas tanda tangan digital &amp; layar penuh.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openPremiumModal('med_disbursement_signature')}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shrink-0 transition-colors"
+                  >
+                    Aktivasi Premium
+                  </button>
+                </div>
+              ) : (
+                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-bold text-slate-900 text-xs">
+                      <PenTool className="w-4 h-4 text-emerald-600" />
+                      <span>Tanda Tangan Elektronik Penerima</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleOpenFullscreenSignature}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors shadow-2xs whitespace-nowrap"
+                        title="Perbesar area tanda tangan hingga layar penuh"
                       >
-                        <Eye className="w-3.5 h-3.5" /> Lihat Penuh
+                        <Maximize2 className="w-3.5 h-3.5" />
+                        <span>Perbesar (Layar Penuh)</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => openLiveCamera()}
-                        className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-[11px] font-semibold text-white flex items-center gap-1 transition-colors whitespace-nowrap"
+                        onClick={() => clearCanvas('both')}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] text-slate-600 hover:text-slate-900 flex items-center gap-1 font-semibold transition-colors whitespace-nowrap"
                       >
-                        <Camera className="w-3.5 h-3.5" /> Foto Ulang
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => uploadInputRef.current?.click()}
-                        className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[11px] font-semibold text-slate-700 flex items-center gap-1 transition-colors whitespace-nowrap"
-                      >
-                        <Upload className="w-3.5 h-3.5" /> Upload Ulang
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Ulangi</span>
                       </button>
                     </div>
                   </div>
-                </div>
-              ) : (
-                <div className="p-3 sm:p-4 border-2 border-dashed border-slate-300 rounded-xl bg-white space-y-3">
-                  <div className="text-center space-y-0.5">
-                    <p className="text-xs font-bold text-slate-800">
-                      Pilih Cara Melampirkan Foto Bukti Serah Terima
-                    </p>
-                    <p className="text-[11px] text-slate-500">
-                      Ambil foto langsung dari kamera atau upload gambar dari galeri / file perangkat
-                    </p>
+
+                  <div className="relative border border-slate-300 rounded-xl overflow-hidden bg-white shadow-2xs">
+                    <canvas
+                      ref={canvasRef}
+                      onMouseDown={(e) => startDrawing(canvasRef.current, e)}
+                      onMouseMove={(e) => draw(canvasRef.current, e)}
+                      onMouseUp={() => stopDrawing(canvasRef.current)}
+                      onMouseLeave={() => stopDrawing(canvasRef.current)}
+                      onTouchStart={(e) => startDrawing(canvasRef.current, e)}
+                      onTouchMove={(e) => draw(canvasRef.current, e)}
+                      onTouchEnd={() => stopDrawing(canvasRef.current)}
+                      className="w-full h-52 sm:h-60 cursor-crosshair touch-none select-none block"
+                    />
+                    {/* Subtle Baseline Guide (visual only, not baked into exported PNG) */}
+                    <div className="pointer-events-none absolute inset-x-8 bottom-12 border-b border-dashed border-slate-200" />
+
+                    <div className="bg-slate-100 px-3 py-2 border-t border-slate-200 text-[10px] text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Goreskan tanda tangan di area ini atau tekan <strong className="text-slate-700">Perbesar</strong> untuk area maksimal.
+                      </span>
+                      {hasSignature ? (
+                        <span className="text-emerald-700 font-bold flex items-center gap-1">
+                          <Check className="w-3 h-3" /> Tanda tangan tersimpan
+                        </span>
+                      ) : (
+                        <span className="text-slate-400 italic">Belum bertanda tangan</span>
+                      )}
+                    </div>
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => openLiveCamera()}
-                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-all whitespace-nowrap"
-                    >
-                      <Camera className="w-4 h-4 shrink-0" />
-                      <span>Ambil Foto Langsung</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => uploadInputRef.current?.click()}
-                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 active:scale-[0.99] text-slate-800 border border-slate-300 text-xs font-bold flex items-center justify-center gap-2 transition-all whitespace-nowrap"
-                    >
-                      <Upload className="w-4 h-4 text-slate-600 shrink-0" />
-                      <span>Upload Foto</span>
-                    </button>
-                  </div>
                 </div>
-              )}
-            </div>
-
-            {/* Tanda Tangan Elektronik Digital */}
-            <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 font-bold text-slate-900 text-xs">
-                  <PenTool className="w-4 h-4 text-emerald-600" />
-                  <span>Tanda Tangan Elektronik Penerima</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleOpenFullscreenSignature}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors shadow-2xs whitespace-nowrap"
-                    title="Perbesar area tanda tangan hingga layar penuh"
-                  >
-                    <Maximize2 className="w-3.5 h-3.5" />
-                    <span>Perbesar (Layar Penuh)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => clearCanvas('both')}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] text-slate-600 hover:text-slate-900 flex items-center gap-1 font-semibold transition-colors whitespace-nowrap"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>Ulangi</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="relative border border-slate-300 rounded-xl overflow-hidden bg-white shadow-2xs">
-                <canvas
-                  ref={canvasRef}
-                  onMouseDown={(e) => startDrawing(canvasRef.current, e)}
-                  onMouseMove={(e) => draw(canvasRef.current, e)}
-                  onMouseUp={() => stopDrawing(canvasRef.current)}
-                  onMouseLeave={() => stopDrawing(canvasRef.current)}
-                  onTouchStart={(e) => startDrawing(canvasRef.current, e)}
-                  onTouchMove={(e) => draw(canvasRef.current, e)}
-                  onTouchEnd={() => stopDrawing(canvasRef.current)}
-                  className="w-full h-52 sm:h-60 cursor-crosshair touch-none select-none block"
-                />
-                {/* Subtle Baseline Guide (visual only, not baked into exported PNG) */}
-                <div className="pointer-events-none absolute inset-x-8 bottom-12 border-b border-dashed border-slate-200" />
-
-                <div className="bg-slate-100 px-3 py-2 border-t border-slate-200 text-[10px] text-slate-500 flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    Goreskan tanda tangan di area ini atau tekan <strong className="text-slate-700">Perbesar</strong> untuk area maksimal.
-                  </span>
-                  {hasSignature ? (
-                    <span className="text-emerald-700 font-bold flex items-center gap-1">
-                      <Check className="w-3 h-3" /> Tanda tangan tersimpan
-                    </span>
-                  ) : (
-                    <span className="text-slate-400 italic">Belum bertanda tangan</span>
-                  )}
-                </div>
-              </div>
-            </div>
+              )
+            )}
 
             {/* Notes */}
             <div>
@@ -1151,21 +1220,29 @@ export const DisbursementModal: React.FC<DisbursementModalProps> = ({
               onClick={(e) => e.stopPropagation()}
             >
               <div className="absolute top-3 right-3 z-10 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadProofPhoto(
-                      proofPhoto,
-                      recipientName || targetName,
-                      disbursedDate
-                    )
-                  }
-                  className="min-h-[40px] px-3 py-2 bg-emerald-600/95 hover:bg-emerald-600 text-white rounded-full text-xs font-bold flex items-center gap-1.5 shadow-md transition-colors"
-                  aria-label="Download foto bukti penerimaan"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Download</span>
-                </button>
+                {showProofDownload && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      guardFeature('mic_proof_photo_download', () =>
+                        downloadProofPhoto(
+                          proofPhoto,
+                          recipientName || targetName,
+                          disbursedDate
+                        )
+                      )
+                    }
+                    className={`min-h-[40px] px-3 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-md transition-colors ${
+                      proofDownloadPremiumLocked
+                        ? 'bg-amber-500/95 hover:bg-amber-600 text-white'
+                        : 'bg-emerald-600/95 hover:bg-emerald-600 text-white'
+                    }`}
+                    aria-label="Download foto bukti penerimaan"
+                  >
+                    {proofDownloadPremiumLocked ? <Crown className="w-4 h-4" /> : <Download className="w-4 h-4" />}
+                    <span>Download</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPreviewPhoto(false)}

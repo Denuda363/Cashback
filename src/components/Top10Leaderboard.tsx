@@ -9,12 +9,13 @@ import {
   Receipt, 
   ExternalLink,
   Sparkles,
-  Eye,
+  Eye
 } from 'lucide-react';
 import { CustomerBenefitType, CustomerMaster, CustomerSummary, Invoice } from '../types/cashback';
 import { formatRupiah, getBenefitLabel, getBenefitBadgeClasses } from '../utils/cashbackCalculator';
 import { aggregateCustomerSummaries, parseLocalYmdDate } from '../utils/storage';
 import { PaginationBar } from './PaginationBar';
+import { useFeatureGate } from '../context/FeatureGateContext';
 
 interface Top10LeaderboardProps {
   customerSummaries: CustomerSummary[];
@@ -39,6 +40,9 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
   onExportExcel,
   isReadOnly = false,
 }) => {
+  const { isVisible, isPremiumLocked, guardFeature } = useFeatureGate();
+  const canShowWhatsapp = isVisible('mic_top10_whatsapp');
+  const waLocked = isPremiumLocked('mic_top10_whatsapp');
   const [periodFilter, setPeriodFilter] = useState<'all' | 'this_month' | 'last_month'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [rowsPerPage, setRowsPerPage] = useState<number | 'all'>(10);
@@ -122,20 +126,22 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
 
   // Open WhatsApp template for rewarding consumer
   const handleContactWhatsApp = (phone: string, name: string, cashback: number) => {
-    const cleanPhone = (phone || '').replace(/\D/g, '');
-    const formattedPhone = cleanPhone.startsWith('0') ? '62' + cleanPhone.slice(1) : cleanPhone;
-    if (!formattedPhone) return;
-    const message = encodeURIComponent(
-      `Halo Kak ${name},\nTerima kasih atas loyalitas belanja di toko kami! Anda masuk dalam daftar 10 Besar Konsumen dengan cashback tertinggi sebesar ${formatRupiah(cashback)}. Silakan hubungi kami untuk konfirmasi pencairan cashback Anda. Terima kasih!`
-    );
-    const url = `https://wa.me/${formattedPhone}?text=${message}`;
-    const a = document.createElement('a');
-    a.href = url;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    guardFeature('mic_top10_whatsapp', () => {
+      const cleanPhone = (phone || '').replace(/\D/g, '');
+      const formattedPhone = cleanPhone.startsWith('0') ? '62' + cleanPhone.slice(1) : cleanPhone;
+      if (!formattedPhone) return;
+      const message = encodeURIComponent(
+        `Halo Kak ${name},\nTerima kasih atas loyalitas belanja di toko kami! Anda masuk dalam daftar 10 Besar Konsumen dengan cashback tertinggi sebesar ${formatRupiah(cashback)}. Silakan hubungi kami untuk konfirmasi pencairan cashback Anda. Terima kasih!`
+      );
+      const url = `https://wa.me/${formattedPhone}?text=${message}`;
+      const a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    });
   };
 
   return (
@@ -295,13 +301,15 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
                 >
                   <Receipt className="w-3.5 h-3.5" /> Lihat Faktur
                 </button>
-                <button
-                  onClick={() => handleContactWhatsApp(top2.customerPhone, top2.customerName, top2.totalCashback)}
-                  className="text-xs font-semibold text-slate-700 hover:text-slate-900 flex items-center gap-1"
-                  title="Kirim pesan ucapan selamat & reward via WhatsApp"
-                >
-                  <Phone className="w-3.5 h-3.5 text-emerald-600" /> WhatsApp
-                </button>
+                {canShowWhatsapp && (
+                  <button
+                    onClick={() => handleContactWhatsApp(top2.customerPhone, top2.customerName, top2.totalCashback)}
+                    className="text-xs font-semibold text-slate-700 hover:text-slate-900 flex items-center gap-1"
+                    title="Kirim pesan ucapan selamat & reward via WhatsApp"
+                  >
+                    {waLocked ? <Crown className="w-3.5 h-3.5 text-amber-500" /> : <Phone className="w-3.5 h-3.5 text-emerald-600" />} WhatsApp
+                  </button>
+                )}
               </div>
             </div>
           ) : <div className="order-2 md:order-1" />}
@@ -346,12 +354,14 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
               >
                 <Receipt className="w-3.5 h-3.5" /> Riwayat Faktur
               </button>
-              <button
-                onClick={() => handleContactWhatsApp(top1.customerPhone, top1.customerName, top1.totalCashback)}
-                className="px-2.5 py-1 text-xs font-bold text-emerald-800 bg-emerald-100 hover:bg-emerald-200 rounded-md transition-colors flex items-center gap-1"
-              >
-                <Phone className="w-3.5 h-3.5" /> Hubungi WhatsApp
-              </button>
+              {canShowWhatsapp && (
+                <button
+                  onClick={() => handleContactWhatsApp(top1.customerPhone, top1.customerName, top1.totalCashback)}
+                  className="px-2.5 py-1 text-xs font-bold text-emerald-800 bg-emerald-100 hover:bg-emerald-200 rounded-md transition-colors flex items-center gap-1"
+                >
+                  {waLocked ? <Crown className="w-3.5 h-3.5 text-amber-600" /> : <Phone className="w-3.5 h-3.5" />} Hubungi WhatsApp
+                </button>
+              )}
             </div>
           </div>
 
@@ -394,12 +404,14 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
                 >
                   <Receipt className="w-3.5 h-3.5" /> Lihat Faktur
                 </button>
-                <button
-                  onClick={() => handleContactWhatsApp(top3.customerPhone, top3.customerName, top3.totalCashback)}
-                  className="text-xs font-semibold text-slate-700 hover:text-slate-900 flex items-center gap-1"
-                >
-                  <Phone className="w-3.5 h-3.5 text-emerald-600" /> WhatsApp
-                </button>
+                {canShowWhatsapp && (
+                  <button
+                    onClick={() => handleContactWhatsApp(top3.customerPhone, top3.customerName, top3.totalCashback)}
+                    className="text-xs font-semibold text-slate-700 hover:text-slate-900 flex items-center gap-1"
+                  >
+                    {waLocked ? <Crown className="w-3.5 h-3.5 text-amber-500" /> : <Phone className="w-3.5 h-3.5 text-emerald-600" />} WhatsApp
+                  </button>
+                )}
               </div>
             </div>
           ) : <div className="order-3" />}
@@ -504,13 +516,15 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
                       <Receipt className="w-3.5 h-3.5" />
                       <span>Faktur</span>
                     </button>
-                    <button
-                      onClick={() => handleContactWhatsApp(cust.customerPhone, cust.customerName, cust.totalCashback)}
-                      className="flex items-center gap-1 px-2.5 py-1 font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
-                    >
-                      <Phone className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>WA</span>
-                    </button>
+                    {canShowWhatsapp && (
+                      <button
+                        onClick={() => handleContactWhatsApp(cust.customerPhone, cust.customerName, cust.totalCashback)}
+                        className="flex items-center gap-1 px-2.5 py-1 font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                      >
+                        {waLocked ? <Crown className="w-3.5 h-3.5 text-amber-500" /> : <Phone className="w-3.5 h-3.5 text-emerald-600" />}
+                        <span>WA</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -633,13 +647,15 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
                           >
                             <Receipt className="w-4 h-4" />
                           </button>
-                          <button
-                            onClick={() => handleContactWhatsApp(cust.customerPhone, cust.customerName, cust.totalCashback)}
-                            title="Hubungi via WhatsApp"
-                            className="p-1.5 text-slate-600 hover:text-emerald-600 hover:bg-emerald-50 rounded-md transition-colors"
-                          >
-                            <Phone className="w-4 h-4" />
-                          </button>
+                          {canShowWhatsapp && (
+                            <button
+                              onClick={() => handleContactWhatsApp(cust.customerPhone, cust.customerName, cust.totalCashback)}
+                              title="Hubungi via WhatsApp"
+                              className="p-1.5 text-slate-600 hover:text-emerald-600 hover:bg-emerald-50 rounded-md transition-colors"
+                            >
+                              {waLocked ? <Crown className="w-4 h-4 text-amber-500" /> : <Phone className="w-4 h-4" />}
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

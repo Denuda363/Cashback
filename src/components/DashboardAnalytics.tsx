@@ -10,13 +10,15 @@ import {
   ArrowUpRight,
   Trophy,
   Gift,
-  Eye
+  Eye,
+  Crown
 } from 'lucide-react';
 import { ActiveTab, CashbackSettings, CustomerSummary, Invoice } from '../types/cashback';
 import { formatRupiah, formatNumber } from '../utils/cashbackCalculator';
 import { parseLocalYmdDate } from '../utils/storage';
 import { PaginationBar } from './PaginationBar';
 import { CashbackMovementChart } from './CashbackMovementChart';
+import { useFeatureGate } from '../context/FeatureGateContext';
 
 interface DashboardAnalyticsProps {
   invoices: Invoice[];
@@ -32,6 +34,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
   onNavigateToTab,
   isReadOnly = false,
 }) => {
+  const { isVisible, isAllowed, isPremiumLocked, openPremiumModal } = useFeatureGate();
   const [trendRowsPerPage, setTrendRowsPerPage] = useState<number | 'all'>(5);
   const [trendPage, setTrendPage] = useState(1);
 
@@ -228,12 +231,14 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
             </div>
           </div>
           <div className="mt-2 sm:mt-4 pt-2 sm:pt-3 border-t border-slate-100 flex items-center justify-between text-[10px] sm:text-[11px] text-slate-500">
-            <button 
-              onClick={() => onNavigateToTab('top10')}
-              className="text-emerald-700 hover:text-emerald-800 font-semibold flex items-center gap-0.5"
-            >
-              Top 10 <ArrowUpRight className="w-3 h-3" />
-            </button>
+            {isVisible('tab_top10') && (
+              <button 
+                onClick={() => onNavigateToTab('top10')}
+                className="text-emerald-700 hover:text-emerald-800 font-semibold flex items-center gap-0.5"
+              >
+                Top 10 <ArrowUpRight className="w-3 h-3" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -277,13 +282,15 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
               Total {customerSummaries.length} konsumen dikelompokkan berdasarkan hak penerimaan reward
             </p>
           </div>
-          <button
-            onClick={() => onNavigateToTab('customers')}
-            className="text-[11px] sm:text-xs font-semibold text-emerald-700 hover:text-emerald-800 flex items-center gap-1 shrink-0"
-          >
-            <span>{isReadOnly ? 'Lihat' : 'Atur'}</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </button>
+          {isVisible('tab_customers') && (
+            <button
+              onClick={() => onNavigateToTab('customers')}
+              className="text-[11px] sm:text-xs font-semibold text-emerald-700 hover:text-emerald-800 flex items-center gap-1 shrink-0"
+            >
+              <span>{isReadOnly ? 'Lihat' : 'Atur'}</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-3 gap-2 sm:gap-3 mt-2.5 sm:mt-3">
@@ -447,12 +454,14 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                 <span>Basis Omset Faktur</span>
               </div>
             </div>
-            <button
-              onClick={() => onNavigateToTab('invoices')}
-              className="text-emerald-700 hover:text-emerald-800 font-semibold flex items-center gap-1"
-            >
-              Lihat Semua Faktur <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
+            {isVisible('tab_invoices') && (
+              <button
+                onClick={() => onNavigateToTab('invoices')}
+                className="text-emerald-700 hover:text-emerald-800 font-semibold flex items-center gap-1"
+              >
+                Lihat Semua Faktur <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -515,14 +524,16 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
             </div>
           </div>
 
-          <div className="mt-4 pt-3 border-t border-slate-100">
-            <button
-              onClick={() => onNavigateToTab(isReadOnly ? 'payout_records' : 'invoices')}
-              className="w-full py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors text-center"
-            >
-              {isReadOnly ? 'Buka Penerimaan Cashback' : 'Kelola & Ubah Status Pencairan'}
-            </button>
-          </div>
+            {isVisible(isReadOnly ? 'tab_payout_records' : 'tab_invoices') && (
+              <div className="mt-4 pt-3 border-t border-slate-100">
+                <button
+                  onClick={() => onNavigateToTab(isReadOnly ? 'payout_records' : 'invoices')}
+                  className="w-full py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors text-center"
+                >
+                  {isReadOnly ? 'Buka Penerimaan Cashback' : 'Kelola & Ubah Status Pencairan'}
+                </button>
+              </div>
+            )}
         </div>
 
       </div>
@@ -537,12 +548,14 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
               <Trophy className="w-4 h-4 text-amber-500 shrink-0" />
               <h2 className="text-xs sm:text-sm font-bold text-slate-900 truncate">Peringkat Teratas</h2>
             </div>
-            <button
-              onClick={() => onNavigateToTab('top10')}
-              className="text-[11px] sm:text-xs font-semibold text-emerald-700 hover:text-emerald-800 shrink-0"
-            >
-              10 Besar
-            </button>
+            {isVisible('tab_top10') && (
+              <button
+                onClick={() => onNavigateToTab('top10')}
+                className="text-[11px] sm:text-xs font-semibold text-emerald-700 hover:text-emerald-800 shrink-0"
+              >
+                10 Besar
+              </button>
+            )}
           </div>
           <p className="text-[11px] sm:text-xs text-slate-500 mb-3 sm:mb-4">Konsumen dengan perolehan reward tertinggi</p>
 
@@ -583,21 +596,44 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
             ))}
           </div>
 
-          <button
-            onClick={() => onNavigateToTab('top10')}
-            className="w-full mt-3.5 sm:mt-4 py-2 text-xs font-semibold text-emerald-700 border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors flex items-center justify-center gap-1.5"
-          >
-            <span>Lihat Papan Peringkat 10 Besar</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </button>
+          {isVisible('tab_top10') && (
+            <button
+              onClick={() => onNavigateToTab('top10')}
+              className="w-full mt-3.5 sm:mt-4 py-2 text-xs font-semibold text-emerald-700 border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors flex items-center justify-center gap-1.5"
+            >
+              <span>Lihat Papan Peringkat 10 Besar</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {/* Grafik Pergerakan Penerimaan Cashback */}
-        <CashbackMovementChart
-          invoices={invoices}
-          customerSummaries={customerSummaries}
-          onNavigateToTab={onNavigateToTab}
-        />
+        {isAllowed('mic_dashboard_charts') ? (
+          <CashbackMovementChart
+            invoices={invoices}
+            customerSummaries={customerSummaries}
+            onNavigateToTab={onNavigateToTab}
+          />
+        ) : isPremiumLocked('mic_dashboard_charts') ? (
+          <div className="bg-white rounded-xl border border-amber-200 p-6 flex flex-col items-center justify-center text-center space-y-3">
+            <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center">
+              <Crown className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Grafik Pergerakan Cashback</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Visualisasi grafik interaktif termasuk dalam Fitur Premium Developer.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openPremiumModal('mic_dashboard_charts')}
+              className="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors"
+            >
+              Aktifkan Paket Premium
+            </button>
+          </div>
+        ) : null}
 
       </div>
 

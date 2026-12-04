@@ -1,16 +1,18 @@
 import React from 'react';
-import { X, Receipt, Copyright, Code2, ShieldCheck, Sparkles, CheckCircle2 } from 'lucide-react';
+import { X, Receipt, Copyright, Code2, ShieldCheck, Sparkles, CheckCircle2, Terminal } from 'lucide-react';
 
 interface AboutModalProps {
   isOpen: boolean;
   onClose: () => void;
   storeName?: string;
+  onOpenDeveloperLogin?: () => void;
 }
 
 export const AboutModal: React.FC<AboutModalProps> = ({
   isOpen,
   onClose,
   storeName = 'CashbackPro',
+  onOpenDeveloperLogin,
 }) => {
   if (!isOpen) return null;
 
@@ -141,17 +143,29 @@ export const AboutModal: React.FC<AboutModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
           <span className="text-[11px] font-medium text-slate-500">
             &copy; 2026 Denuda &middot; Developer &amp; Pencipta
           </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white transition-colors"
-          >
-            Tutup
-          </button>
+          <div className="flex items-center gap-2">
+            {onOpenDeveloperLogin && (
+              <button
+                type="button"
+                onClick={onOpenDeveloperLogin}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Terminal className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Mode Developer</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white transition-colors"
+            >
+              Tutup
+            </button>
+          </div>
         </div>
       </div>
     </div>

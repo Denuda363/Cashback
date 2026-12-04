@@ -17,11 +17,13 @@ import {
   AlertTriangle,
   UserX,
   Eye,
-  Clock
+  Clock,
+  Crown
 } from 'lucide-react';
 import { CustomerMaster, CustomerSummary, Invoice } from '../types/cashback';
 import { formatRupiah, formatNumber } from '../utils/cashbackCalculator';
 import { isValidRealPhone, normalizeCustomerName, normalizePhone, formatInputTimestamp } from '../utils/storage';
+import { useFeatureGate } from '../context/FeatureGateContext';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PaginationBar } from './PaginationBar';
 
@@ -56,6 +58,7 @@ export const MasterCustomerList: React.FC<MasterCustomerListProps> = ({
   isReadOnly = false,
   isSuperUser = false,
 }) => {
+  const { isVisible, isPremiumLocked, guardFeature } = useFeatureGate();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [txFilter, setTxFilter] = useState<'all' | 'with_tx' | 'no_tx'>('all');
@@ -285,7 +288,7 @@ export const MasterCustomerList: React.FC<MasterCustomerListProps> = ({
       )}
       
       {/* Sync Warning Banner if any real customers from invoices are missing or duplicated in Master */}
-      {!isReadOnly && (missingFromMasterCount > 0 || duplicateMasterCount > 0) && onSyncWithInvoices && (
+      {!isReadOnly && (missingFromMasterCount > 0 || duplicateMasterCount > 0) && onSyncWithInvoices && isVisible('med_master_sync') && (
         <div className="bg-amber-50 border border-amber-300 rounded-xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -305,6 +308,7 @@ export const MasterCustomerList: React.FC<MasterCustomerListProps> = ({
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Sinkronkan Data Real</span>
+            {isPremiumLocked('med_master_sync') && <Crown className="w-3.5 h-3.5 text-amber-200" />}
           </button>
         </div>
       )}
@@ -330,7 +334,7 @@ export const MasterCustomerList: React.FC<MasterCustomerListProps> = ({
 
           {!isReadOnly && (
             <div className="flex flex-wrap items-center gap-2">
-              {onSyncWithInvoices && (
+              {onSyncWithInvoices && isVisible('med_master_sync') && (
                 <button
                   type="button"
                   onClick={onSyncWithInvoices}
@@ -339,10 +343,11 @@ export const MasterCustomerList: React.FC<MasterCustomerListProps> = ({
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Sinkron Data Real</span>
+                  {isPremiumLocked('med_master_sync') && <Crown className="w-3.5 h-3.5 text-amber-600" />}
                 </button>
               )}
 
-              {onOpenImportExcel && (
+              {onOpenImportExcel && isVisible('med_import_customers') && (
                 <button
                   onClick={onOpenImportExcel}
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
@@ -350,26 +355,29 @@ export const MasterCustomerList: React.FC<MasterCustomerListProps> = ({
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>Import Excel</span>
+                  {isPremiumLocked('med_import_customers') && <Crown className="w-3.5 h-3.5 text-amber-600" />}
                 </button>
               )}
 
-              {onExportExcel && (
+              {onExportExcel && isVisible('med_export_excel') && (
                 <button
                   onClick={onExportExcel}
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Export Master</span>
+                  {isPremiumLocked('med_export_excel') && <Crown className="w-3.5 h-3.5 text-amber-600" />}
                 </button>
               )}
 
-              {onOpenNewCustomer && (
+              {onOpenNewCustomer && isVisible('med_master_customer_crud') && (
                 <button
                   onClick={onOpenNewCustomer}
                   className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg shadow-xs transition-colors"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
                   <span>Tambah Konsumen Baru</span>
+                  {isPremiumLocked('med_master_customer_crud') && <Crown className="w-3.5 h-3.5 text-amber-200" />}
                 </button>
               )}
             </div>
@@ -512,12 +520,13 @@ export const MasterCustomerList: React.FC<MasterCustomerListProps> = ({
         {filteredCustomers.length === 0 ? (
           <div className="p-8 text-center text-slate-400 bg-white rounded-xl border border-slate-200">
             <p className="text-sm font-semibold text-slate-700">Tidak ada konsumen ditemukan</p>
-            {!isReadOnly && onOpenNewCustomer && (
+            {!isReadOnly && onOpenNewCustomer && isVisible('med_master_customer_crud') && (
               <button
                 onClick={onOpenNewCustomer}
-                className="mt-3 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 rounded-lg shadow-xs"
+                className="mt-3 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 rounded-lg shadow-xs inline-flex items-center gap-1"
               >
-                + Tambah Konsumen Baru
+                <span>+ Tambah Konsumen Baru</span>
+                {isPremiumLocked('med_master_customer_crud') && <Crown className="w-3 h-3 text-amber-200" />}
               </button>
             )}
           </div>
@@ -622,24 +631,26 @@ export const MasterCustomerList: React.FC<MasterCustomerListProps> = ({
                     <span>Faktur ({invoiceCount})</span>
                   </button>
 
-                  {!isReadOnly && (onEditCustomer || onDeleteCustomer) && (
+                  {!isReadOnly && isVisible('med_master_customer_crud') && (onEditCustomer || onDeleteCustomer) && (
                     <div className="flex items-center gap-1">
                       {onEditCustomer && (
                         <button
                           onClick={() => onEditCustomer(cust)}
-                          className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg"
+                          className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg inline-flex items-center gap-0.5"
                           title="Edit"
                         >
                           <Edit3 className="w-4 h-4" />
+                          {isPremiumLocked('med_master_customer_crud') && <Crown className="w-3 h-3 text-amber-600" />}
                         </button>
                       )}
                       {onDeleteCustomer && (
                         <button
-                          onClick={() => setDeletingCustomer(cust)}
-                          className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-lg"
+                          onClick={() => guardFeature('med_master_customer_crud', () => setDeletingCustomer(cust))}
+                          className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-lg inline-flex items-center gap-0.5"
                           title="Hapus"
                         >
                           <Trash2 className="w-4 h-4" />
+                          {isPremiumLocked('med_master_customer_crud') && <Crown className="w-3 h-3 text-amber-600" />}
                         </button>
                       )}
                     </div>
@@ -675,12 +686,13 @@ export const MasterCustomerList: React.FC<MasterCustomerListProps> = ({
                     <p className="text-xs text-slate-400 mt-1">
                       {isReadOnly ? 'Coba sesuaikan kata kunci pencarian atau filter.' : 'Coba sesuaikan kata kunci pencarian atau tambah konsumen baru.'}
                     </p>
-                    {!isReadOnly && onOpenNewCustomer && (
+                    {!isReadOnly && onOpenNewCustomer && isVisible('med_master_customer_crud') && (
                       <button
                         onClick={onOpenNewCustomer}
-                        className="mt-3 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg"
+                        className="mt-3 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg inline-flex items-center gap-1"
                       >
-                        + Tambah Konsumen Baru
+                        <span>+ Tambah Konsumen Baru</span>
+                        {isPremiumLocked('med_master_customer_crud') && <Crown className="w-3 h-3 text-amber-200" />}
                       </button>
                     )}
                   </td>
@@ -834,22 +846,24 @@ export const MasterCustomerList: React.FC<MasterCustomerListProps> = ({
                           >
                             <Phone className="w-4 h-4" />
                           </button>
-                          {!isReadOnly && onEditCustomer && (
+                          {!isReadOnly && onEditCustomer && isVisible('med_master_customer_crud') && (
                             <button
                               onClick={() => onEditCustomer(cust)}
                               title="Edit Data Master Konsumen"
-                              className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors"
+                              className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors inline-flex items-center gap-0.5"
                             >
                               <Edit3 className="w-4 h-4" />
+                              {isPremiumLocked('med_master_customer_crud') && <Crown className="w-3 h-3 text-amber-600" />}
                             </button>
                           )}
-                          {!isReadOnly && onDeleteCustomer && (
+                          {!isReadOnly && onDeleteCustomer && isVisible('med_master_customer_crud') && (
                             <button
-                              onClick={() => setDeletingCustomer(cust)}
+                              onClick={() => guardFeature('med_master_customer_crud', () => setDeletingCustomer(cust))}
                               title="Hapus Konsumen"
-                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors"
+                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors inline-flex items-center gap-0.5"
                             >
                               <Trash2 className="w-4 h-4" />
+                              {isPremiumLocked('med_master_customer_crud') && <Crown className="w-3 h-3 text-amber-600" />}
                             </button>
                           )}
                         </div>
