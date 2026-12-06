@@ -130,6 +130,10 @@ import {
   subscribeFirestoreDeveloperConfig,
   subscribeFirestorePurchaseRequests,
   subscribeFirestoreActivationCodes,
+  subscribeFirestoreActiveLicense,
+  ActiveLicenseCloudState,
+  saveActiveLicenseToFirestore,
+  clearActiveLicenseInFirestore,
   saveInvoiceToFirestore,
   deleteInvoiceFromFirestore,
   saveCustomerToFirestore,
@@ -220,6 +224,10 @@ export default function App() {
 
   const devTapCountRef = useRef<number>(0);
   const devTapResetTimerRef = useRef<number | null>(null);
+  const activeLicenseCloudStateRef = useRef<ActiveLicenseCloudState | null>(null);
+  const latestActivationCodesRef = useRef<ActivationCodeRecord[]>(loadStoredActivationCodes());
+  const hasSyncedCodesForBackfillRef = useRef<boolean>(false);
+  const hasAttemptedBackfillRef = useRef<boolean>(false);
 
   const initialNotifsLoadedRef = useRef<boolean>(false);
   const seenNotifIdsRef = useRef<Set<string>>(new Set(loadStoredNotifications().map((n) => n.id)));
@@ -491,12 +499,71 @@ export default function App() {
       saveStoredPurchaseRequests(liveOrders);
     });
 
+    const tryBackfillActiveLicenseFromCodes = (codes: ActivationCodeRecord[]) => {
+      if (hasAttemptedBackfillRef.current) return;
+      if (!activeLicenseCloudStateRef.current || activeLicenseCloudStateRef.current.exists) return;
+      if (!hasSyncedCodesForBackfillRef.current) return;
+
+      hasAttemptedBackfillRef.current = true;
+      const nowMs = Date.now();
+      const activeRedeemed = codes
+        .filter((c) => {
+          if (c.status !== 'redeemed') return false;
+          if (!c.expiresAt) return true;
+          const expMs = new Date(c.expiresAt).getTime();
+          return !Number.isNaN(expMs) && expMs > nowMs;
+        })
+        .sort((a, b) =>
+          (b.redeemedAt || b.createdAt || '').localeCompare(a.redeemedAt || a.createdAt || '')
+        );
+
+      const latestRedeemed = activeRedeemed[0];
+      if (!latestRedeemed) return;
+
+      const backfilledLicense: RedeemedLicense = {
+        code: latestRedeemed.code,
+        packageId: latestRedeemed.packageId,
+        packageName: latestRedeemed.packageName,
+        deviceId: latestRedeemed.redeemedByDeviceId || currentDeviceId,
+        unlockAllPremium: Boolean(latestRedeemed.unlockAllPremium),
+        featureIds: Array.isArray(latestRedeemed.featureIds) ? latestRedeemed.featureIds : [],
+        purchaseRequestId: latestRedeemed.purchaseRequestId,
+        activatedAt: latestRedeemed.redeemedAt || latestRedeemed.createdAt || new Date().toISOString(),
+        expiresAt: latestRedeemed.expiresAt ?? null,
+      };
+
+      setActiveLicense(backfilledLicense);
+      saveActiveRedeemedLicense(backfilledLicense);
+      void saveActiveLicenseToFirestore(backfilledLicense).catch((err) => {
+        console.warn('Backfill lisensi aktif ke cloud gagal:', err);
+      });
+    };
+
+    const unsubActiveLicense = subscribeFirestoreActiveLicense((cloudState) => {
+      if (!isMounted) return;
+      activeLicenseCloudStateRef.current = cloudState;
+      if (cloudState.exists) {
+        if (cloudState.active && cloudState.license) {
+          setActiveLicense(cloudState.license);
+          saveActiveRedeemedLicense(cloudState.license);
+        } else {
+          setActiveLicense(null);
+          saveActiveRedeemedLicense(null);
+        }
+      } else {
+        tryBackfillActiveLicenseFromCodes(latestActivationCodesRef.current);
+      }
+    });
+
     const unsubActivationCodes = subscribeFirestoreActivationCodes((liveCodes, meta) => {
       if (!isMounted) return;
+      latestActivationCodesRef.current = liveCodes;
       setActivationCodes(liveCodes);
       saveStoredActivationCodes(liveCodes);
       if ((meta && !meta.fromCache) || liveCodes.length > 0) {
         setHasSyncedActivationCodes(true);
+        hasSyncedCodesForBackfillRef.current = true;
+        tryBackfillActiveLicenseFromCodes(liveCodes);
       }
     });
 
@@ -609,6 +676,7 @@ export default function App() {
       unsubNotifications();
       unsubDeveloperConfig();
       unsubPurchaseRequests();
+      unsubActiveLicense();
       unsubActivationCodes();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
@@ -828,7 +896,7 @@ export default function App() {
     if (res.success) {
       setActiveLicense(res.license);
       saveActiveRedeemedLicense(res.license);
-      showToast(`Paket aktivasi "${res.license.packageName}" aktif di perangkat ini!`);
+      showToast(`Paket aktivasi "${res.license.packageName}" aktif di seluruh perangkat aplikasi!`);
     }
     return res;
   };
@@ -836,7 +904,10 @@ export default function App() {
   const handleDeactivateLicense = () => {
     setActiveLicense(null);
     saveActiveRedeemedLicense(null);
-    showToast('Kode lisensi dilepas dari tampilan perangkat ini.');
+    void clearActiveLicenseInFirestore().catch((err) => {
+      console.warn('Gagal melepas lisensi dari cloud:', err);
+    });
+    showToast('Kode lisensi dilepas dari aplikasi.');
   };
 
   const hasAnyPremiumOrPackage = useMemo(

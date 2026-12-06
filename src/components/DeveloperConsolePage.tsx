@@ -1452,7 +1452,7 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
                       Antrean Pembelian Paket Pengguna (Butuh ACC Developer)
                     </h2>
                     <p className="text-[11px] text-slate-500">
-                      ACC pembelian akan otomatis menerbitkan kode unik 1x pakai yang hanya bisa diklaim di perangkat pembeli.
+                      ACC pembelian akan otomatis menerbitkan kode unik 1x klaim. Setelah diklaim, paket aktif otomatis di semua perangkat aplikasi.
                     </p>
                   </div>
 
@@ -1603,10 +1603,10 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
                 <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 space-y-3">
                   <div>
                     <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
-                      Registri Kode Aktivasi 1x Pakai (Terikat 1 Perangkat)
+                      Registri Kode Aktivasi 1x Klaim (Sinkron Semua Perangkat)
                     </h2>
                     <p className="text-[11px] text-slate-500">
-                      Setiap kode hanya dapat diklaim 1 kali pada 1 perangkat. Kode yang sudah diklaim tidak dapat digunakan ulang di perangkat mana pun.
+                      Setiap kode hanya dapat diklaim 1 kali. Setelah diklaim, paket lisensi langsung aktif dan tersinkron ke seluruh perangkat atau browser aplikasi dibuka.
                     </p>
                   </div>
 
@@ -1690,13 +1690,13 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
                           </div>
                           {rec.status === 'redeemed' && (
                             <div className="text-[11px] text-emerald-800 font-mono">
-                              Terikat ke perangkat: {rec.redeemedDeviceLabel || '-'} ({rec.redeemedByDeviceId}) &middot;{' '}
+                              Diklaim dari: {rec.redeemedDeviceLabel || '-'} ({rec.redeemedByDeviceId}) &middot; Aktif Global &middot;{' '}
                               {rec.redeemedAt ? new Date(rec.redeemedAt).toLocaleString('id-ID') : ''}
                             </div>
                           )}
                           {rec.status === 'available' && rec.assignedDeviceId && (
                             <div className="text-[11px] text-slate-500 font-mono">
-                              Khusus perangkat pemesan: {rec.assignedDeviceId}
+                              Diajukan dari perangkat: {rec.assignedDeviceId} (bisa diklaim dari mana saja)
                             </div>
                           )}
                         </div>

@@ -94,7 +94,12 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
     : activePackages;
   const displayPackages = matchingPackages.length > 0 ? matchingPackages : activePackages;
 
-  const myRequests = purchaseRequests.filter((r) => r.deviceId === currentDeviceId);
+  const myRequests = purchaseRequests.filter(
+    (r) =>
+      r.deviceId === currentDeviceId ||
+      r.status === 'approved' ||
+      (r.status === 'claimed' && activeLicense?.purchaseRequestId === r.id)
+  );
 
   const handleActivateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,7 +120,7 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
         return;
       }
       setSuccessMsg(
-        `Paket "${res.license.packageName}" berhasil diklaim & aktif di perangkat ini! Kode tidak dapat dipakai ulang di perangkat lain.`
+        `Paket "${res.license.packageName}" berhasil diklaim & aktif di seluruh perangkat aplikasi! Kode hanya berlaku 1 kali klaim.`
       );
       setCodeInput('');
     } finally {
@@ -135,7 +140,7 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
         return;
       }
       setSuccessMsg(
-        `Kode ${req.issuedCode} berhasil diklaim! Paket "${res.license.packageName}" aktif permanen di perangkat ini (1x pakai).`
+        `Kode ${req.issuedCode} berhasil diklaim! Paket "${res.license.packageName}" kini aktif di semua perangkat aplikasi.`
       );
     } finally {
       setClaimingRequestId(null);
@@ -259,7 +264,7 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
               <span>{currentDeviceLabel}</span>
             </span>
             <span className="font-mono text-[10.5px] text-slate-500">
-              ID: {currentDeviceId} &middot; 1 Kode = 1x Pakai (1 Perangkat)
+              ID: {currentDeviceId} &middot; 1 Kode = 1x Klaim &middot; Aktif di Semua Perangkat
             </span>
           </div>
 
@@ -295,7 +300,7 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
                 type="button"
                 onClick={onDeactivateLicense}
                 className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold flex items-center gap-1 shrink-0 transition-colors"
-                title="Lepas kode lisensi dari tampilan perangkat ini"
+                title="Lepas kode lisensi dari aplikasi (berlaku di semua perangkat)"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Lepas</span>
@@ -307,7 +312,7 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
           {myRequests.length > 0 && (
             <div className="space-y-2">
               <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                Status Pengajuan Pembelian Perangkat Ini
+                Status Pengajuan Pembelian &amp; Aktivasi
               </h3>
               <div className="space-y-2">
                 {myRequests.map((req) => (
@@ -371,7 +376,7 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
                       <div className="p-2.5 rounded-lg bg-white border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="text-[10.5px] font-semibold text-emerald-700">
-                            Kode Akses Unik (1x Pakai · Khusus Perangkat Ini):
+                            Kode Akses Unik (1x Klaim &middot; Sinkron Semua Perangkat):
                           </div>
                           <div className="font-mono font-extrabold text-sm text-slate-900 tracking-wider">
                             {req.issuedCode}
@@ -418,7 +423,7 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
                 htmlFor="license-code-input"
                 className="block text-[11px] font-bold text-slate-800 uppercase tracking-wider mb-1.5"
               >
-                Klaim Kode Akses (1x Pakai &middot; 1 Perangkat)
+                Klaim Kode Akses (1x Pakai &middot; Sinkron Cloud)
               </label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
@@ -516,7 +521,7 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
                             <strong className="text-slate-700">
                               {pkg.durationDays ? `${pkg.durationDays} Hari` : 'Selamanya (Lifetime)'}
                             </strong>
-                            {' · '}1x Pakai (1 Perangkat)
+                            {' · '}1x Klaim &middot; Aktif di Semua Perangkat
                           </div>
                         </div>
 
@@ -581,7 +586,7 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
                           />
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                             <span className="text-[10.5px] text-slate-500">
-                              Setelah di-ACC Developer, kode muncul otomatis di perangkat ini.
+                              Setelah di-ACC Developer, kode siap diklaim dan paket aktif di semua perangkat.
                             </span>
                             <button
                               type="submit"

@@ -1599,17 +1599,11 @@ export function verifyDeveloperLogin(
 export function isLicenseValidForConfig(
   license: RedeemedLicense | null,
   _config: DeveloperConfig,
-  currentDeviceId?: string,
+  _currentDeviceId?: string,
   activationCodes?: ActivationCodeRecord[],
   hasSyncedCodes = false
 ): boolean {
   if (!license || !license.code) return false;
-
-  // Strict 1-device binding check
-  if (!license.deviceId) return false;
-  if (currentDeviceId && license.deviceId !== currentDeviceId) {
-    return false;
-  }
 
   // Expiry check
   if (license.expiresAt) {
@@ -1626,13 +1620,6 @@ export function isLicenseValidForConfig(
 
   if (matchedRecord) {
     if (matchedRecord.status !== 'redeemed') return false;
-    if (
-      currentDeviceId &&
-      matchedRecord.redeemedByDeviceId &&
-      matchedRecord.redeemedByDeviceId !== currentDeviceId
-    ) {
-      return false;
-    }
     if (matchedRecord.expiresAt) {
       const recExpMs = new Date(matchedRecord.expiresAt).getTime();
       if (!Number.isNaN(recExpMs) && recExpMs < Date.now()) {
@@ -1647,7 +1634,7 @@ export function isLicenseValidForConfig(
     return false;
   }
 
-  // Offline / pre-sync grace while deviceId matches
+  // Offline / pre-sync grace
   return true;
 }
 

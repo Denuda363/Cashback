@@ -238,7 +238,7 @@
     },
     "ActivationCodeRecord": {
       "title": "ActivationCodeRecord",
-      "description": "Kode aktivasi unik 1 kali pakai yang terikat permanen ke 1 perangkat saat diklaim",
+      "description": "Kode aktivasi unik 1 kali klaim yang otomatis menyinkronkan lisensi aktif aplikasi ke semua perangkat",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
@@ -291,7 +291,7 @@
     },
     "/developer/{docId}": {
       "schema": { "$ref": "#/entities/DeveloperConfig" },
-      "description": "Konfigurasi Mode Developer, kontrol status fitur, dan paket aktivasi lisensi"
+      "description": "Konfigurasi Mode Developer (main_config), paket aktivasi, serta status lisensi aktif global aplikasi (active_license)"
     },
     "/package_purchase_requests/{requestId}": {
       "schema": { "$ref": "#/entities/PackagePurchaseRequest" },
@@ -299,7 +299,7 @@
     },
     "/activation_codes/{codeId}": {
       "schema": { "$ref": "#/entities/ActivationCodeRecord" },
-      "description": "Registri kode akses unik 1 kali pakai yang terikat ke 1 perangkat saat diklaim"
+      "description": "Registri kode akses unik 1 kali klaim yang mengaktifkan lisensi aplikasi secara global di semua perangkat"
     }
   }
 }

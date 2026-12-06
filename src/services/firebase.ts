@@ -144,6 +144,7 @@ export const ACTIVATION_CODES_COLLECTION = 'activation_codes';
 export const MAIN_SETTINGS_DOC_ID = 'current_settings';
 export const SYSTEM_INFO_DOC_ID = 'database_info';
 export const DEVELOPER_CONFIG_DOC_ID = 'config';
+export const ACTIVE_LICENSE_DOC_ID = 'active_license';
 
 // -------------------------------------------------------------
 // Connection test per skill requirements
@@ -676,8 +677,75 @@ export async function saveDeveloperConfigToFirestore(config: DeveloperConfig): P
   }
 }
 
+export interface ActiveLicenseCloudState {
+  exists: boolean;
+  active: boolean;
+  license: RedeemedLicense | null;
+}
+
+export function subscribeFirestoreActiveLicense(
+  onData: (state: ActiveLicenseCloudState) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const docRef = doc(db, DEVELOPER_COLLECTION, ACTIVE_LICENSE_DOC_ID);
+  return onSnapshot(
+    docRef,
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onData({ exists: false, active: false, license: null });
+        return;
+      }
+      const data = snapshot.data() as { active?: boolean; license?: RedeemedLicense | null };
+      if (data?.active && data?.license && typeof data.license.code === 'string') {
+        onData({ exists: true, active: true, license: data.license });
+      } else {
+        onData({ exists: true, active: false, license: null });
+      }
+    },
+    (error) => {
+      console.warn('Active license onSnapshot warning:', error);
+      if (onError && error instanceof Error) onError(error);
+    }
+  );
+}
+
+export async function saveActiveLicenseToFirestore(license: RedeemedLicense): Promise<void> {
+  const path = `${DEVELOPER_COLLECTION}/${ACTIVE_LICENSE_DOC_ID}`;
+  try {
+    const docRef = doc(db, DEVELOPER_COLLECTION, ACTIVE_LICENSE_DOC_ID);
+    await setDoc(
+      docRef,
+      sanitizeForFirestore({
+        active: true,
+        license,
+        updatedAt: new Date().toISOString(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function clearActiveLicenseInFirestore(): Promise<void> {
+  const path = `${DEVELOPER_COLLECTION}/${ACTIVE_LICENSE_DOC_ID}`;
+  try {
+    const docRef = doc(db, DEVELOPER_COLLECTION, ACTIVE_LICENSE_DOC_ID);
+    await setDoc(
+      docRef,
+      sanitizeForFirestore({
+        active: false,
+        license: null,
+        clearedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 // -------------------------------------------------------------
-// Firestore Database Operations: Purchase Requests & 1x Single-Device Activation Codes
+// Firestore Database Operations: Purchase Requests & 1x Activation Codes
 // -------------------------------------------------------------
 export function generateUniqueActivationCode(prefix = 'DN'): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -873,16 +941,38 @@ export async function createSingleUseActivationCodeInFirestore(
 
 export async function revokeActivationCodeInFirestore(codeId: string): Promise<void> {
   const path = `${ACTIVATION_CODES_COLLECTION}/${codeId}`;
+  const cleanCode = codeId.trim().toUpperCase();
+  const nowIso = new Date().toISOString();
   try {
-    const docRef = doc(db, ACTIVATION_CODES_COLLECTION, codeId);
-    await setDoc(
-      docRef,
-      sanitizeForFirestore({
-        status: 'revoked',
-        revokedAt: new Date().toISOString(),
-      }),
-      { merge: true }
-    );
+    await runTransaction(db, async (tx) => {
+      const codeRef = doc(db, ACTIVATION_CODES_COLLECTION, cleanCode);
+      const activeRef = doc(db, DEVELOPER_COLLECTION, ACTIVE_LICENSE_DOC_ID);
+      const activeSnap = await tx.get(activeRef);
+
+      tx.set(
+        codeRef,
+        sanitizeForFirestore({
+          status: 'revoked',
+          revokedAt: nowIso,
+        }),
+        { merge: true }
+      );
+
+      if (activeSnap.exists()) {
+        const activeData = activeSnap.data() as { active?: boolean; license?: RedeemedLicense | null };
+        if (activeData?.license?.code?.trim().toUpperCase() === cleanCode) {
+          tx.set(
+            activeRef,
+            sanitizeForFirestore({
+              active: false,
+              license: null,
+              revokedCode: cleanCode,
+              updatedAt: nowIso,
+            })
+          );
+        }
+      }
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -902,6 +992,7 @@ export async function redeemSingleUseCodeInFirestore(
   }
 
   const codeRef = doc(db, ACTIVATION_CODES_COLLECTION, cleanCode);
+  const activeRef = doc(db, DEVELOPER_COLLECTION, ACTIVE_LICENSE_DOC_ID);
 
   try {
     const license = await runTransaction(db, async (tx) => {
@@ -917,20 +1008,8 @@ export async function redeemSingleUseCodeInFirestore(
       }
 
       if (data.status === 'redeemed') {
-        if (data.redeemedByDeviceId === deviceId) {
-          throw new Error(
-            'Kode aktivasi ini sudah pernah diklaim sebelumnya dan hanya dapat diaktifkan 1 kali.'
-          );
-        }
-        const boundLabel = data.redeemedDeviceLabel ? ` (${data.redeemedDeviceLabel})` : '';
         throw new Error(
-          `Kode aktivasi sudah terpakai pada perangkat lain${boundLabel}. Kode hanya berlaku 1 kali di 1 perangkat.`
-        );
-      }
-
-      if (data.assignedDeviceId && data.assignedDeviceId !== deviceId) {
-        throw new Error(
-          'Kode aktivasi ini khusus diterbitkan untuk perangkat pembeli yang mengajukan pembelian dan tidak dapat digunakan di perangkat lain.'
+          'Kode aktivasi ini sudah pernah diklaim sebelumnya dan hanya berlaku 1 kali aktivasi.'
         );
       }
 
@@ -940,6 +1019,18 @@ export async function redeemSingleUseCodeInFirestore(
         data.durationDays && data.durationDays > 0
           ? new Date(nowMs + data.durationDays * 24 * 60 * 60 * 1000).toISOString()
           : null;
+
+      const nextLicense: RedeemedLicense = {
+        code: data.code,
+        packageId: data.packageId,
+        packageName: data.packageName,
+        deviceId,
+        unlockAllPremium: Boolean(data.unlockAllPremium),
+        featureIds: Array.isArray(data.featureIds) ? data.featureIds : [],
+        purchaseRequestId: data.purchaseRequestId,
+        activatedAt,
+        expiresAt,
+      };
 
       tx.set(
         codeRef,
@@ -953,6 +1044,15 @@ export async function redeemSingleUseCodeInFirestore(
         { merge: true }
       );
 
+      tx.set(
+        activeRef,
+        sanitizeForFirestore({
+          active: true,
+          license: nextLicense,
+          updatedAt: activatedAt,
+        })
+      );
+
       if (data.purchaseRequestId) {
         const reqRef = doc(db, PURCHASE_REQUESTS_COLLECTION, data.purchaseRequestId);
         tx.set(
@@ -964,18 +1064,6 @@ export async function redeemSingleUseCodeInFirestore(
           { merge: true }
         );
       }
-
-      const nextLicense: RedeemedLicense = {
-        code: data.code,
-        packageId: data.packageId,
-        packageName: data.packageName,
-        deviceId,
-        unlockAllPremium: Boolean(data.unlockAllPremium),
-        featureIds: Array.isArray(data.featureIds) ? data.featureIds : [],
-        purchaseRequestId: data.purchaseRequestId,
-        activatedAt,
-        expiresAt,
-      };
 
       return nextLicense;
     });

@@ -950,7 +950,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             tone = 'emerald';
             title = 'Akses Penuh Standar';
             remainingLabel = 'Aktif Tanpa Batas Waktu';
-            subNote = 'Seluruh fitur aktif gratis di perangkat ini';
+            subNote = 'Seluruh fitur aktif gratis di aplikasi';
           }
 
           const progressPct =
@@ -2682,7 +2682,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="flex items-center gap-2">
                         <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                         <h3 className="font-bold text-slate-900 text-xs">
-                          Informasi Masa Aktif &amp; Lisensi Perangkat
+                          Informasi Masa Aktif &amp; Lisensi Aplikasi (Sinkron Semua Perangkat)
                         </h3>
                       </div>
                       <span
