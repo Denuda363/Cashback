@@ -256,12 +256,65 @@ export interface DeveloperConfig {
   updatedAt: string;
 }
 
+export type PurchaseRequestStatus = 'pending' | 'approved' | 'rejected' | 'claimed';
+
+export interface PackagePurchaseRequest {
+  id: string;
+  packageId: string;
+  packageName: string;
+  packagePrice: number;
+  durationDays: number | null;
+  unlockAllPremium: boolean;
+  featureIds: string[];
+  buyerName: string;
+  buyerWhatsapp: string;
+  buyerNote?: string;
+  deviceId: string;
+  deviceLabel: string;
+  status: PurchaseRequestStatus;
+  issuedCode?: string;
+  requestedAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+  developerNote?: string;
+  claimedAt?: string;
+}
+
+export type ActivationCodeStatus = 'available' | 'redeemed' | 'revoked';
+
+export interface ActivationCodeRecord {
+  id: string;
+  code: string;
+  packageId: string;
+  packageName: string;
+  packagePrice: number;
+  durationDays: number | null;
+  unlockAllPremium: boolean;
+  featureIds: string[];
+  purchaseRequestId?: string;
+  issuedToName?: string;
+  assignedDeviceId?: string;
+  status: ActivationCodeStatus;
+  redeemedByDeviceId?: string;
+  redeemedDeviceLabel?: string;
+  redeemedAt?: string;
+  expiresAt?: string | null;
+  revokedAt?: string;
+  createdAt: string;
+  createdBy?: string;
+}
+
 export interface RedeemedLicense {
   code: string;
   packageId: string;
   packageName: string;
+  deviceId: string;
+  unlockAllPremium?: boolean;
+  featureIds?: string[];
+  purchaseRequestId?: string;
   activatedAt: string;
   expiresAt?: string | null;
 }
 
 export type FeatureAccessStatus = 'allowed' | 'disabled' | 'locked_premium';
+

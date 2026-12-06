@@ -11,11 +11,20 @@ import {
   Copy,
   Check,
   Trash2,
+  ShoppingBag,
+  Clock,
+  Smartphone,
+  Send,
+  RefreshCw,
 } from 'lucide-react';
-import { DeveloperConfig, RedeemedLicense } from '../types/cashback';
+import {
+  ActivationPackage,
+  DeveloperConfig,
+  PackagePurchaseRequest,
+  RedeemedLicense,
+} from '../types/cashback';
 import { FEATURE_BY_ID } from '../data/featureRegistry';
 import { formatRupiah } from '../utils/cashbackCalculator';
-import { redeemActivationCode } from '../utils/storage';
 
 interface PremiumLockModalProps {
   isOpen: boolean;
@@ -23,7 +32,16 @@ interface PremiumLockModalProps {
   lockedFeatureId?: string | null;
   developerConfig: DeveloperConfig;
   activeLicense: RedeemedLicense | null;
-  onActivateLicense: (license: RedeemedLicense) => void;
+  currentDeviceId: string;
+  currentDeviceLabel: string;
+  purchaseRequests: PackagePurchaseRequest[];
+  onSubmitPurchaseRequest: (
+    pkg: ActivationPackage,
+    buyer: { buyerName: string; buyerWhatsapp: string; buyerNote?: string }
+  ) => Promise<void>;
+  onRedeemCode: (
+    code: string
+  ) => Promise<{ success: true; license: RedeemedLicense } | { success: false; error: string }>;
   onDeactivateLicense: () => void;
 }
 
@@ -33,19 +51,37 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
   lockedFeatureId,
   developerConfig,
   activeLicense,
-  onActivateLicense,
+  currentDeviceId,
+  currentDeviceLabel,
+  purchaseRequests,
+  onSubmitPurchaseRequest,
+  onRedeemCode,
   onDeactivateLicense,
 }) => {
   const [codeInput, setCodeInput] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [isRedeeming, setIsRedeeming] = useState(false);
+  const [claimingRequestId, setClaimingRequestId] = useState<string | null>(null);
   const [copiedWa, setCopiedWa] = useState(false);
+
+  // Inline Purchase Request Form State
+  const [orderingPkgId, setOrderingPkgId] = useState<string | null>(null);
+  const [buyerName, setBuyerName] = useState('');
+  const [buyerWhatsapp, setBuyerWhatsapp] = useState('');
+  const [buyerNote, setBuyerNote] = useState('');
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const [orderSuccess, setOrderSuccess] = useState<string | null>(null);
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setCodeInput('');
       setErrorMsg(null);
       setSuccessMsg(null);
+      setOrderingPkgId(null);
+      setOrderError(null);
+      setOrderSuccess(null);
     }
   }, [isOpen, lockedFeatureId]);
 
@@ -58,20 +94,89 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
     : activePackages;
   const displayPackages = matchingPackages.length > 0 ? matchingPackages : activePackages;
 
-  const handleActivateSubmit = (e: React.FormEvent) => {
+  const myRequests = purchaseRequests.filter((r) => r.deviceId === currentDeviceId);
+
+  const handleActivateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    const res = redeemActivationCode(codeInput, developerConfig);
-    if (res.success === false) {
-      setErrorMsg(res.error);
+    const trimmed = codeInput.trim().toUpperCase();
+    if (!trimmed) {
+      setErrorMsg('Masukkan kode aktivasi terlebih dahulu.');
       return;
     }
 
-    onActivateLicense(res.license);
-    setSuccessMsg(`Paket "${res.license.packageName}" berhasil diaktifkan! Fitur premium kini terbuka.`);
-    setCodeInput('');
+    setIsRedeeming(true);
+    try {
+      const res = await onRedeemCode(trimmed);
+      if (res.success === false) {
+        setErrorMsg(res.error);
+        return;
+      }
+      setSuccessMsg(
+        `Paket "${res.license.packageName}" berhasil diklaim & aktif di perangkat ini! Kode tidak dapat dipakai ulang di perangkat lain.`
+      );
+      setCodeInput('');
+    } finally {
+      setIsRedeeming(false);
+    }
+  };
+
+  const handleClaimApprovedRequest = async (req: PackagePurchaseRequest) => {
+    if (!req.issuedCode) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setClaimingRequestId(req.id);
+    try {
+      const res = await onRedeemCode(req.issuedCode);
+      if (res.success === false) {
+        setErrorMsg(res.error);
+        return;
+      }
+      setSuccessMsg(
+        `Kode ${req.issuedCode} berhasil diklaim! Paket "${res.license.packageName}" aktif permanen di perangkat ini (1x pakai).`
+      );
+    } finally {
+      setClaimingRequestId(null);
+    }
+  };
+
+  const handleSubmitOrder = async (e: React.FormEvent, pkg: ActivationPackage) => {
+    e.preventDefault();
+    setOrderError(null);
+    setOrderSuccess(null);
+
+    if (!buyerName.trim()) {
+      setOrderError('Masukkan nama pemesan / nama toko.');
+      return;
+    }
+    if (!buyerWhatsapp.trim()) {
+      setOrderError('Masukkan nomor WhatsApp aktif Anda.');
+      return;
+    }
+
+    setIsSubmittingOrder(true);
+    try {
+      await onSubmitPurchaseRequest(pkg, {
+        buyerName: buyerName.trim(),
+        buyerWhatsapp: buyerWhatsapp.trim(),
+        buyerNote: buyerNote.trim() || undefined,
+      });
+      setOrderSuccess(
+        `Pengajuan pembelian "${pkg.name}" terkirim! Menunggu ACC Developer untuk menerbitkan kode akses 1x pakai.`
+      );
+      setOrderingPkgId(null);
+      setBuyerName('');
+      setBuyerWhatsapp('');
+      setBuyerNote('');
+    } catch (err) {
+      setOrderError(
+        err instanceof Error ? err.message : 'Gagal mengirim pengajuan pembelian. Coba lagi.'
+      );
+    } finally {
+      setIsSubmittingOrder(false);
+    }
   };
 
   const cleanWaDigits = (developerConfig.developerWhatsapp || '').replace(/\D/g, '');
@@ -82,9 +187,9 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
   const handleOpenWhatsAppOrder = (pkgName?: string) => {
     if (!formattedWa) return;
     const text = encodeURIComponent(
-      `Halo Developer ${developerConfig.developerName},\nSaya ingin membeli ${
-        pkgName ? `paket aktivasi "${pkgName}"` : 'paket aktivasi Premium'
-      } untuk membuka fitur${targetFeature ? ` "${targetFeature.name}"` : ' premium'} di aplikasi CashbackPro.`
+      `Halo Developer ${developerConfig.developerName},\nSaya sudah mengajukan pembelian ${
+        pkgName ? `paket "${pkgName}"` : 'paket aktivasi Premium'
+      } dari perangkat (${currentDeviceLabel} · ID: ${currentDeviceId}). Mohon ACC pengajuan saya agar kode akses dapat diklaim.`
     );
     const link = document.createElement('a');
     link.href = `https://wa.me/${formattedWa}?text=${text}`;
@@ -131,7 +236,7 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
               <p className="text-[11px] text-slate-300 truncate">
                 {targetFeature
                   ? targetFeature.name
-                  : 'Masukkan kode lisensi resmi dari Developer'}
+                  : 'Beli paket, tunggu ACC Developer, lalu klaim kode 1x pakai'}
               </p>
             </div>
           </div>
@@ -147,6 +252,17 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
         </div>
 
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto text-xs text-slate-700">
+          {/* Device Binding Info Strip */}
+          <div className="px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+            <span className="flex items-center gap-1.5 font-semibold text-slate-800">
+              <Smartphone className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+              <span>{currentDeviceLabel}</span>
+            </span>
+            <span className="font-mono text-[10.5px] text-slate-500">
+              ID: {currentDeviceId} &middot; 1 Kode = 1x Pakai (1 Perangkat)
+            </span>
+          </div>
+
           {/* Locked Feature Notice */}
           {targetFeature && (
             <div className="p-3.5 rounded-xl bg-amber-50/75 border border-amber-200 space-y-1">
@@ -155,8 +271,7 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
                 <span>{targetFeature.name}</span>
               </div>
               <p className="text-[11.5px] text-amber-900/90 leading-relaxed">
-                {targetFeature.description} Fitur ini ditetapkan sebagai <strong>Fitur Premium</strong> oleh Developer. Beli paket aktivasi dari{' '}
-                <strong>{developerConfig.developerName}</strong> untuk membukanya.
+                {targetFeature.description} Fitur ini ditetapkan sebagai <strong>Fitur Premium</strong> oleh Developer. Ajukan pembelian paket di bawah, tunggu ACC Developer, lalu klaim kode akses unik Anda.
               </p>
             </div>
           )}
@@ -180,7 +295,7 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
                 type="button"
                 onClick={onDeactivateLicense}
                 className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold flex items-center gap-1 shrink-0 transition-colors"
-                title="Lepas kode lisensi di perangkat ini"
+                title="Lepas kode lisensi dari tampilan perangkat ini"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Lepas</span>
@@ -188,14 +303,122 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
             </div>
           )}
 
-          {/* Activation Code Input Form */}
+          {/* My Purchase Requests & One-Click Claim after Developer ACC */}
+          {myRequests.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                Status Pengajuan Pembelian Perangkat Ini
+              </h3>
+              <div className="space-y-2">
+                {myRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className={`p-3.5 rounded-xl border space-y-2 ${
+                      req.status === 'approved'
+                        ? 'bg-emerald-50/80 border-emerald-300'
+                        : req.status === 'rejected'
+                          ? 'bg-rose-50/70 border-rose-200'
+                          : req.status === 'claimed'
+                            ? 'bg-slate-50 border-slate-200'
+                            : 'bg-amber-50/70 border-amber-200'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 truncate">{req.packageName}</div>
+                        <div className="text-[11px] text-slate-600">
+                          Pemesan: {req.buyerName} &middot; {formatRupiah(req.packagePrice)}
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[11px] font-bold shrink-0 ${
+                          req.status === 'approved'
+                            ? 'text-emerald-700'
+                            : req.status === 'rejected'
+                              ? 'text-rose-700'
+                              : req.status === 'claimed'
+                                ? 'text-slate-600'
+                                : 'text-amber-700'
+                        }`}
+                      >
+                        {req.status === 'pending' && 'Menunggu ACC'}
+                        {req.status === 'approved' && 'Di-ACC · Siap Klaim'}
+                        {req.status === 'claimed' && 'Sudah Diklaim'}
+                        {req.status === 'rejected' && 'Ditolak'}
+                      </span>
+                    </div>
+
+                    {req.status === 'pending' && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-800 pt-1">
+                        <span className="flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                          <span>Menunggu persetujuan ACC dari Developer...</span>
+                        </span>
+                        {formattedWa && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenWhatsAppOrder(req.packageName)}
+                            className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold flex items-center gap-1 shrink-0"
+                          >
+                            <MessageCircle className="w-3 h-3" />
+                            <span>Konfirmasi WA</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {req.status === 'approved' && req.issuedCode && (
+                      <div className="p-2.5 rounded-lg bg-white border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[10.5px] font-semibold text-emerald-700">
+                            Kode Akses Unik (1x Pakai · Khusus Perangkat Ini):
+                          </div>
+                          <div className="font-mono font-extrabold text-sm text-slate-900 tracking-wider">
+                            {req.issuedCode}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={claimingRequestId === req.id}
+                          onClick={() => handleClaimApprovedRequest(req)}
+                          className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                        >
+                          {claimingRequestId === req.id ? (
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>Klaim &amp; Aktifkan</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {req.status === 'claimed' && (
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        Kode {req.issuedCode} telah diklaim pada{' '}
+                        {req.claimedAt ? new Date(req.claimedAt).toLocaleString('id-ID') : '-'}
+                      </div>
+                    )}
+
+                    {req.status === 'rejected' && req.developerNote && (
+                      <div className="text-[11px] text-rose-700 font-medium">
+                        Catatan Developer: {req.developerNote}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Manual Activation Code Input Form */}
           <form onSubmit={handleActivateSubmit} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
             <div>
               <label
                 htmlFor="license-code-input"
                 className="block text-[11px] font-bold text-slate-800 uppercase tracking-wider mb-1.5"
               >
-                Masukkan Kode Paket Aktivasi
+                Klaim Kode Akses (1x Pakai &middot; 1 Perangkat)
               </label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
@@ -208,16 +431,21 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
                       setCodeInput(e.target.value.toUpperCase());
                       if (errorMsg) setErrorMsg(null);
                     }}
-                    placeholder="Contoh: DENUDA-PRO-2026"
+                    placeholder="Contoh: DN-XXXX-XXXX-XXXX"
                     className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold tracking-wider uppercase text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-600"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                  disabled={isRedeeming}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
                 >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Aktifkan Paket</span>
+                  {isRedeeming ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" />
+                  )}
+                  <span>{isRedeeming ? 'Memverifikasi...' : 'Klaim & Aktifkan'}</span>
                 </button>
               </div>
             </div>
@@ -237,11 +465,18 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
             )}
           </form>
 
+          {orderSuccess && (
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center gap-2 text-xs font-semibold">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{orderSuccess}</span>
+            </div>
+          )}
+
           {/* Available Activation Packages List */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                Daftar Paket Aktivasi Resmi
+                Beli Paket Aktivasi Resmi
               </h3>
               <span className="text-[11px] font-mono tabular-nums text-slate-500">
                 {displayPackages.length} Paket Tersedia
@@ -254,50 +489,118 @@ export const PremiumLockModal: React.FC<PremiumLockModalProps> = ({
                 <strong>{developerConfig.developerName}</strong> secara langsung.
               </div>
             ) : (
-              <div className="space-y-2">
-                {displayPackages.map((pkg) => (
-                  <div
-                    key={pkg.id}
-                    className="p-3.5 rounded-xl border border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-bold text-slate-900">{pkg.name}</span>
-                        <span className="text-[11px] text-slate-400">&middot;</span>
-                        <span className="text-[11px] font-medium text-emerald-700">
-                          {pkg.unlockAllPremium
-                            ? 'Buka Semua Fitur Premium'
-                            : `${pkg.featureIds.length} Fitur Pilihan`}
-                        </span>
-                      </div>
-                      {pkg.description && (
-                        <p className="text-[11px] text-slate-500 leading-snug">{pkg.description}</p>
-                      )}
-                      <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                        Masa aktif:{' '}
-                        <strong className="text-slate-700">
-                          {pkg.durationDays ? `${pkg.durationDays} Hari` : 'Selamanya (Lifetime)'}
-                        </strong>
-                      </div>
-                    </div>
+              <div className="space-y-2.5">
+                {displayPackages.map((pkg) => {
+                  const isFormOpen = orderingPkgId === pkg.id;
+                  return (
+                    <div
+                      key={pkg.id}
+                      className="p-3.5 rounded-xl border border-slate-200 bg-white space-y-3"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-slate-900">{pkg.name}</span>
+                            <span className="text-[11px] text-slate-400">&middot;</span>
+                            <span className="text-[11px] font-medium text-emerald-700">
+                              {pkg.unlockAllPremium
+                                ? 'Buka Semua Fitur Premium'
+                                : `${pkg.featureIds.length} Fitur Pilihan`}
+                            </span>
+                          </div>
+                          {pkg.description && (
+                            <p className="text-[11px] text-slate-500 leading-snug">{pkg.description}</p>
+                          )}
+                          <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                            Masa aktif:{' '}
+                            <strong className="text-slate-700">
+                              {pkg.durationDays ? `${pkg.durationDays} Hari` : 'Selamanya (Lifetime)'}
+                            </strong>
+                            {' · '}1x Pakai (1 Perangkat)
+                          </div>
+                        </div>
 
-                    <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
-                      <div className="text-sm font-extrabold text-slate-900 font-mono tabular-nums">
-                        {formatRupiah(pkg.price)}
+                        <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+                          <div className="text-sm font-extrabold text-slate-900 font-mono tabular-nums">
+                            {formatRupiah(pkg.price)}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOrderingPkgId(isFormOpen ? null : pkg.id);
+                              setOrderError(null);
+                              setOrderSuccess(null);
+                            }}
+                            className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                              isFormOpen
+                                ? 'bg-slate-200 text-slate-800'
+                                : 'bg-slate-900 hover:bg-slate-800 text-white'
+                            }`}
+                          >
+                            <ShoppingBag className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>{isFormOpen ? 'Tutup Form' : 'Beli Paket Ini'}</span>
+                          </button>
+                        </div>
                       </div>
-                      {formattedWa && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenWhatsAppOrder(pkg.name)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+
+                      {isFormOpen && (
+                        <form
+                          onSubmit={(e) => handleSubmitOrder(e, pkg)}
+                          className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
                         >
-                          <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>Pesan Paket</span>
-                        </button>
+                          <div className="text-[11px] font-bold text-slate-800">
+                            Form Pengajuan Pembelian &rarr; ACC Developer
+                          </div>
+                          {orderError && (
+                            <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-medium">
+                              {orderError}
+                            </div>
+                          )}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              value={buyerName}
+                              onChange={(e) => setBuyerName(e.target.value)}
+                              placeholder="Nama Pembeli / Nama Toko *"
+                              className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-hidden focus:ring-1 focus:ring-slate-900"
+                            />
+                            <input
+                              type="text"
+                              value={buyerWhatsapp}
+                              onChange={(e) => setBuyerWhatsapp(e.target.value)}
+                              placeholder="No. WhatsApp Pembeli *"
+                              className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:outline-hidden focus:ring-1 focus:ring-slate-900"
+                            />
+                          </div>
+                          <input
+                            type="text"
+                            value={buyerNote}
+                            onChange={(e) => setBuyerNote(e.target.value)}
+                            placeholder="Catatan / Bukti transfer singkat (opsional)"
+                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-hidden focus:ring-1 focus:ring-slate-900"
+                          />
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <span className="text-[10.5px] text-slate-500">
+                              Setelah di-ACC Developer, kode muncul otomatis di perangkat ini.
+                            </span>
+                            <button
+                              type="submit"
+                              disabled={isSubmittingOrder}
+                              className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                            >
+                              {isSubmittingOrder ? (
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Send className="w-3.5 h-3.5" />
+                              )}
+                              <span>{isSubmittingOrder ? 'Mengirim...' : 'Kirim Pengajuan Beli'}</span>
+                            </button>
+                          </div>
+                        </form>
                       )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

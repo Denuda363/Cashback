@@ -36,9 +36,20 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    // Package purchase requests waiting Developer ACC
+    match /package_purchase_requests/{requestId} {
+      allow read, write: if true;
+    }
+
+    // Single-use & 1-device bound activation codes
+    match /activation_codes/{codeId} {
+      allow read, write: if true;
+    }
+
     // Connection testing
     match /test/{docId} {
       allow read, write: if true;
     }
   }
 }
+

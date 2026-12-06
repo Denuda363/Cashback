@@ -1,5 +1,6 @@
 import React, { createContext, useContext } from 'react';
 import {
+  ActivationCodeRecord,
   DeveloperConfig,
   FeatureAccessStatus,
   FeatureState,
@@ -11,6 +12,9 @@ import { checkFeatureAccess, getEffectiveFeatureState, isLicenseValidForConfig }
 interface FeatureGateContextValue {
   developerConfig: DeveloperConfig;
   activeLicense: RedeemedLicense | null;
+  rawActiveLicense: RedeemedLicense | null;
+  activationCodes: ActivationCodeRecord[];
+  currentDeviceId?: string;
   isLicenseValid: boolean;
   isDeveloperLoggedIn: boolean;
   developerBypassLocks: boolean;
@@ -28,6 +32,10 @@ const FeatureGateContext = createContext<FeatureGateContextValue | null>(null);
 interface FeatureGateProviderProps {
   developerConfig: DeveloperConfig;
   activeLicense: RedeemedLicense | null;
+  rawActiveLicense?: RedeemedLicense | null;
+  currentDeviceId?: string;
+  activationCodes?: ActivationCodeRecord[];
+  hasSyncedCodes?: boolean;
   isDeveloperLoggedIn: boolean;
   developerBypassLocks: boolean;
   onOpenPremiumModal: (featureId?: string) => void;
@@ -38,6 +46,10 @@ interface FeatureGateProviderProps {
 export const FeatureGateProvider: React.FC<FeatureGateProviderProps> = ({
   developerConfig,
   activeLicense,
+  rawActiveLicense,
+  currentDeviceId,
+  activationCodes,
+  hasSyncedCodes = false,
   isDeveloperLoggedIn,
   developerBypassLocks,
   onOpenPremiumModal,
@@ -45,13 +57,27 @@ export const FeatureGateProvider: React.FC<FeatureGateProviderProps> = ({
   children,
 }) => {
   const bypass = isDeveloperLoggedIn && developerBypassLocks;
-  const isLicenseValid = isLicenseValidForConfig(activeLicense, developerConfig);
+  const isLicenseValid = isLicenseValidForConfig(
+    activeLicense,
+    developerConfig,
+    currentDeviceId,
+    activationCodes,
+    hasSyncedCodes
+  );
 
   const getFeatureState = (featureId: string): FeatureState =>
     getEffectiveFeatureState(featureId, developerConfig);
 
   const getAccess = (featureId: string): FeatureAccessStatus =>
-    checkFeatureAccess(featureId, developerConfig, activeLicense, bypass);
+    checkFeatureAccess(
+      featureId,
+      developerConfig,
+      activeLicense,
+      bypass,
+      currentDeviceId,
+      activationCodes,
+      hasSyncedCodes
+    );
 
   const isVisible = (featureId: string): boolean => getAccess(featureId) !== 'disabled';
 
@@ -79,6 +105,9 @@ export const FeatureGateProvider: React.FC<FeatureGateProviderProps> = ({
       value={{
         developerConfig,
         activeLicense: isLicenseValid ? activeLicense : null,
+        rawActiveLicense: rawActiveLicense ?? activeLicense,
+        activationCodes: activationCodes || [],
+        currentDeviceId,
         isLicenseValid,
         isDeveloperLoggedIn,
         developerBypassLocks,

@@ -1,5 +1,5 @@
-import React from 'react';
-import { X, Receipt, Copyright, Code2, ShieldCheck, Sparkles, CheckCircle2, Terminal } from 'lucide-react';
+import React, { useEffect, useRef } from 'react';
+import { X, Receipt, Copyright, Code2, ShieldCheck, Sparkles, CheckCircle2 } from 'lucide-react';
 
 interface AboutModalProps {
   isOpen: boolean;
@@ -14,7 +14,36 @@ export const AboutModal: React.FC<AboutModalProps> = ({
   storeName = 'CashbackPro',
   onOpenDeveloperLogin,
 }) => {
+  const tapCountRef = useRef(0);
+  const tapResetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (tapResetTimerRef.current !== null) {
+        window.clearTimeout(tapResetTimerRef.current);
+      }
+    };
+  }, []);
+
   if (!isOpen) return null;
+
+  const handleSecretDeveloperTap = () => {
+    if (!onOpenDeveloperLogin) return;
+    if (tapResetTimerRef.current !== null) {
+      window.clearTimeout(tapResetTimerRef.current);
+    }
+    tapCountRef.current += 1;
+    if (tapCountRef.current >= 5) {
+      tapCountRef.current = 0;
+      tapResetTimerRef.current = null;
+      onOpenDeveloperLogin();
+      return;
+    }
+    tapResetTimerRef.current = window.setTimeout(() => {
+      tapCountRef.current = 0;
+      tapResetTimerRef.current = null;
+    }, 3000);
+  };
 
   const features = [
     'Rekapitulasi faktur & akumulasi cashback konsumen secara otomatis',
@@ -95,7 +124,12 @@ export const AboutModal: React.FC<AboutModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-900">
                 <Code2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Developer &amp; Pencipta Aplikasi</span>
+                <span>
+                  <span onClick={handleSecretDeveloperTap} className="select-none">
+                    Developer
+                  </span>{' '}
+                  &amp; Pencipta Aplikasi
+                </span>
               </div>
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-white text-emerald-800 border border-emerald-200">
                 Official Creator
@@ -110,7 +144,10 @@ export const AboutModal: React.FC<AboutModalProps> = ({
                   Denuda
                 </div>
                 <div className="text-xs text-emerald-800 font-medium">
-                  Developer &amp; Pencipta Aplikasi
+                  <span onClick={handleSecretDeveloperTap} className="select-none">
+                    Developer
+                  </span>{' '}
+                  &amp; Pencipta Aplikasi
                 </div>
               </div>
             </div>
@@ -145,19 +182,13 @@ export const AboutModal: React.FC<AboutModalProps> = ({
         {/* Footer */}
         <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
           <span className="text-[11px] font-medium text-slate-500">
-            &copy; 2026 Denuda &middot; Developer &amp; Pencipta
+            &copy; 2026 Denuda &middot;{' '}
+            <span onClick={handleSecretDeveloperTap} className="select-none">
+              Developer
+            </span>{' '}
+            &amp; Pencipta
           </span>
           <div className="flex items-center gap-2">
-            {onOpenDeveloperLogin && (
-              <button
-                type="button"
-                onClick={onOpenDeveloperLogin}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Terminal className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Mode Developer</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={onClose}

@@ -49,6 +49,10 @@ import {
   saveActiveRedeemedLicense,
   loadDeveloperSessionActive,
   saveDeveloperSessionActive,
+  loadStoredPurchaseRequests,
+  saveStoredPurchaseRequests,
+  loadStoredActivationCodes,
+  saveStoredActivationCodes,
   checkFeatureAccess,
   isLicenseValidForConfig,
   AppBackupData
@@ -63,6 +67,8 @@ import { exportCashbackToExcel, exportTandaTerimaFormat } from './utils/excelExp
 import { calculateCashback, formatRupiah, getBenefitLabel } from './utils/cashbackCalculator';
 import {
   ActiveTab,
+  ActivationCodeRecord,
+  ActivationPackage,
   AppRole,
   AppTheme,
   ClaimStatus,
@@ -76,6 +82,7 @@ import {
   CustomerSummary,
   NavPosition,
   CustomerBenefitType,
+  PackagePurchaseRequest,
   RedeemedLicense,
   TransactionNotification,
   TransactionNotificationType,
@@ -121,6 +128,8 @@ import {
   subscribeFirestoreCancelRequests,
   subscribeFirestoreNotifications,
   subscribeFirestoreDeveloperConfig,
+  subscribeFirestorePurchaseRequests,
+  subscribeFirestoreActivationCodes,
   saveInvoiceToFirestore,
   deleteInvoiceFromFirestore,
   saveCustomerToFirestore,
@@ -129,6 +138,12 @@ import {
   saveCancelRequestToFirestore,
   saveNotificationToFirestore,
   saveDeveloperConfigToFirestore,
+  createPurchaseRequestInFirestore,
+  approvePurchaseRequestAndIssueCode,
+  rejectPurchaseRequestInFirestore,
+  createSingleUseActivationCodeInFirestore,
+  revokeActivationCodeInFirestore,
+  redeemSingleUseCodeInFirestore,
   deleteNotificationFromFirestore,
   deleteAllNotificationsFromFirestore,
   batchUpdateInvoicesInFirestore,
@@ -190,6 +205,9 @@ export default function App() {
   // Developer Mode & Feature Licensing State
   const [developerConfig, setDeveloperConfig] = useState<DeveloperConfig>(() => loadStoredDeveloperConfig());
   const [activeLicense, setActiveLicense] = useState<RedeemedLicense | null>(() => loadActiveRedeemedLicense());
+  const [purchaseRequests, setPurchaseRequests] = useState<PackagePurchaseRequest[]>(() => loadStoredPurchaseRequests());
+  const [activationCodes, setActivationCodes] = useState<ActivationCodeRecord[]>(() => loadStoredActivationCodes());
+  const [hasSyncedActivationCodes, setHasSyncedActivationCodes] = useState<boolean>(false);
   const [isDeveloperLoggedIn, setIsDeveloperLoggedIn] = useState<boolean>(() => loadDeveloperSessionActive());
   const [isDeveloperConsoleOpen, setIsDeveloperConsoleOpen] = useState<boolean>(() => loadDeveloperSessionActive());
   const [developerBypassLocks, setDeveloperBypassLocks] = useState<boolean>(false);
@@ -199,6 +217,9 @@ export default function App() {
     isOpen: false,
     featureId: null,
   });
+
+  const devTapCountRef = useRef<number>(0);
+  const devTapResetTimerRef = useRef<number | null>(null);
 
   const initialNotifsLoadedRef = useRef<boolean>(false);
   const seenNotifIdsRef = useRef<Set<string>>(new Set(loadStoredNotifications().map((n) => n.id)));
@@ -210,6 +231,35 @@ export default function App() {
   useEffect(() => {
     deviceNotifEnabledRef.current = deviceNotifEnabled;
   }, [deviceNotifEnabled]);
+
+  useEffect(() => {
+    return () => {
+      if (devTapResetTimerRef.current !== null) {
+        window.clearTimeout(devTapResetTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleSecretDeveloperTap = () => {
+    if (devTapResetTimerRef.current !== null) {
+      window.clearTimeout(devTapResetTimerRef.current);
+    }
+    devTapCountRef.current += 1;
+    if (devTapCountRef.current >= 5) {
+      devTapCountRef.current = 0;
+      devTapResetTimerRef.current = null;
+      if (isDeveloperLoggedIn) {
+        setIsDeveloperConsoleOpen(true);
+      } else {
+        setIsDeveloperLoginOpen(true);
+      }
+      return;
+    }
+    devTapResetTimerRef.current = window.setTimeout(() => {
+      devTapCountRef.current = 0;
+      devTapResetTimerRef.current = null;
+    }, 3000);
+  };
 
   useEffect(() => {
     const syncPermission = () => {
@@ -224,19 +274,36 @@ export default function App() {
   }, []);
 
   const validActiveLicense = useMemo(
-    () => (isLicenseValidForConfig(activeLicense, developerConfig) ? activeLicense : null),
-    [activeLicense, developerConfig]
+    () =>
+      isLicenseValidForConfig(
+        activeLicense,
+        developerConfig,
+        currentDeviceId,
+        activationCodes,
+        hasSyncedActivationCodes
+      )
+        ? activeLicense
+        : null,
+    [activeLicense, developerConfig, currentDeviceId, activationCodes, hasSyncedActivationCodes]
   );
   const devBypassActive = isDeveloperLoggedIn && developerBypassLocks;
 
   const getFeatureAccess = (featureId: string) =>
-    checkFeatureAccess(featureId, developerConfig, validActiveLicense, devBypassActive);
+    checkFeatureAccess(
+      featureId,
+      developerConfig,
+      validActiveLicense,
+      devBypassActive,
+      currentDeviceId,
+      activationCodes,
+      hasSyncedActivationCodes
+    );
   const isFeatureVisible = (featureId: string) => getFeatureAccess(featureId) !== 'disabled';
   const isFeatureAllowed = (featureId: string) => getFeatureAccess(featureId) === 'allowed';
 
   useEffect(() => {
     isDeviceOsNotifAllowedRef.current = isFeatureAllowed('med_device_os_notifications');
-  }, [developerConfig, validActiveLicense, devBypassActive]);
+  }, [developerConfig, validActiveLicense, devBypassActive, activationCodes, hasSyncedActivationCodes]);
 
   const effectiveIsSuperUser = appRole === 'admin' && isSuperUser && isFeatureAllowed('med_superuser');
   const isPetugasReadOnly = appRole !== 'admin';
@@ -249,10 +316,17 @@ export default function App() {
       TAB_ORDER.filter(
         (t) =>
           t !== 'settings' &&
-          checkFeatureAccess(TAB_FEATURE_MAP[t], developerConfig, validActiveLicense, devBypassActive) !==
-            'disabled'
+          checkFeatureAccess(
+            TAB_FEATURE_MAP[t],
+            developerConfig,
+            validActiveLicense,
+            devBypassActive,
+            currentDeviceId,
+            activationCodes,
+            hasSyncedActivationCodes
+          ) !== 'disabled'
       ),
-    [developerConfig, validActiveLicense, devBypassActive]
+    [developerConfig, validActiveLicense, devBypassActive, currentDeviceId, activationCodes, hasSyncedActivationCodes]
   );
 
   const effectiveActiveTab: ActiveTab =
@@ -411,6 +485,21 @@ export default function App() {
       }
     });
 
+    const unsubPurchaseRequests = subscribeFirestorePurchaseRequests((liveOrders) => {
+      if (!isMounted) return;
+      setPurchaseRequests(liveOrders);
+      saveStoredPurchaseRequests(liveOrders);
+    });
+
+    const unsubActivationCodes = subscribeFirestoreActivationCodes((liveCodes, meta) => {
+      if (!isMounted) return;
+      setActivationCodes(liveCodes);
+      saveStoredActivationCodes(liveCodes);
+      if ((meta && !meta.fromCache) || liveCodes.length > 0) {
+        setHasSyncedActivationCodes(true);
+      }
+    });
+
     const unsubNotifications = subscribeFirestoreNotifications(
       (liveNotifs, meta) => {
         if (!isMounted) return;
@@ -519,6 +608,8 @@ export default function App() {
       unsubCancelRequests();
       unsubNotifications();
       unsubDeveloperConfig();
+      unsubPurchaseRequests();
+      unsubActivationCodes();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -663,16 +754,89 @@ export default function App() {
     }
   };
 
-  const handleActivateLicense = (license: RedeemedLicense) => {
-    setActiveLicense(license);
-    saveActiveRedeemedLicense(license);
-    showToast(`Paket aktivasi "${license.packageName}" aktif! Fitur premium terbuka.`);
+  const handleSubmitPurchaseRequest = async (
+    pkg: ActivationPackage,
+    buyer: { buyerName: string; buyerWhatsapp: string; buyerNote?: string }
+  ) => {
+    const newReq: PackagePurchaseRequest = {
+      id: `preq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      packageId: pkg.id,
+      packageName: pkg.name,
+      packagePrice: pkg.price,
+      durationDays: pkg.durationDays ?? null,
+      unlockAllPremium: Boolean(pkg.unlockAllPremium),
+      featureIds: Array.isArray(pkg.featureIds) ? pkg.featureIds : [],
+      buyerName: buyer.buyerName,
+      buyerWhatsapp: buyer.buyerWhatsapp,
+      buyerNote: buyer.buyerNote,
+      deviceId: currentDeviceId,
+      deviceLabel: currentDeviceLabel,
+      status: 'pending',
+      requestedAt: new Date().toISOString(),
+    };
+
+    await createPurchaseRequestInFirestore(newReq);
+    setPurchaseRequests((prev) => {
+      const next = [newReq, ...prev.filter((r) => r.id !== newReq.id)];
+      saveStoredPurchaseRequests(next);
+      return next;
+    });
+    showToast(`Pengajuan pembelian "${pkg.name}" dikirim. Menunggu ACC Developer.`);
+  };
+
+  const handleApprovePurchaseRequest = async (
+    request: PackagePurchaseRequest,
+    developerNote?: string
+  ) => {
+    const devActor = developerConfig.developerName || 'Denuda';
+    const res = await approvePurchaseRequestAndIssueCode(request, devActor, developerNote);
+    showToast(`Pembelian ${request.buyerName} di-ACC. Kode unik: ${res.code}`);
+  };
+
+  const handleRejectPurchaseRequest = async (
+    request: PackagePurchaseRequest,
+    developerNote?: string
+  ) => {
+    const devActor = developerConfig.developerName || 'Denuda';
+    await rejectPurchaseRequestInFirestore(request.id, devActor, developerNote);
+    showToast(`Pengajuan pembelian ${request.buyerName} ditolak.`);
+  };
+
+  const handleIssueSingleUseCode = async (
+    pkg: ActivationPackage,
+    issuedToName?: string
+  ): Promise<ActivationCodeRecord> => {
+    const devActor = developerConfig.developerName || 'Denuda';
+    const created = await createSingleUseActivationCodeInFirestore(pkg, issuedToName, devActor);
+    showToast(`Kode 1x pakai "${created.code}" diterbitkan.`);
+    return created;
+  };
+
+  const handleRevokeActivationCode = async (codeRecord: ActivationCodeRecord) => {
+    await revokeActivationCodeInFirestore(codeRecord.code);
+    showToast(`Kode aktivasi "${codeRecord.code}" dicabut.`);
+  };
+
+  const handleRedeemCode = async (
+    inputCode: string
+  ): Promise<{ success: true; license: RedeemedLicense } | { success: false; error: string }> => {
+    const res = await redeemSingleUseCodeInFirestore(
+      inputCode,
+      currentDeviceId,
+      currentDeviceLabel
+    );
+    if (res.success) {
+      setActiveLicense(res.license);
+      saveActiveRedeemedLicense(res.license);
+      showToast(`Paket aktivasi "${res.license.packageName}" aktif di perangkat ini!`);
+    }
+    return res;
   };
 
   const handleDeactivateLicense = () => {
     setActiveLicense(null);
     saveActiveRedeemedLicense(null);
-    showToast('Kode lisensi dilepas dari perangkat ini.');
+    showToast('Kode lisensi dilepas dari tampilan perangkat ini.');
   };
 
   const hasAnyPremiumOrPackage = useMemo(
@@ -2231,6 +2395,10 @@ export default function App() {
       <FeatureGateProvider
         developerConfig={developerConfig}
         activeLicense={validActiveLicense}
+        rawActiveLicense={activeLicense}
+        currentDeviceId={currentDeviceId}
+        activationCodes={activationCodes}
+        hasSyncedCodes={hasSyncedActivationCodes}
         isDeveloperLoggedIn={isDeveloperLoggedIn}
         developerBypassLocks={developerBypassLocks}
         onOpenPremiumModal={openPremiumModal}
@@ -2238,10 +2406,16 @@ export default function App() {
       >
         <DeveloperConsolePage
           developerConfig={developerConfig}
+          purchaseRequests={purchaseRequests}
+          activationCodes={activationCodes}
           isSavingCloud={isSavingDevConfig}
           developerBypassLocks={developerBypassLocks}
           onToggleBypassLocks={setDeveloperBypassLocks}
           onUpdateConfig={handleUpdateDeveloperConfig}
+          onApprovePurchaseRequest={handleApprovePurchaseRequest}
+          onRejectPurchaseRequest={handleRejectPurchaseRequest}
+          onIssueSingleUseCode={handleIssueSingleUseCode}
+          onRevokeActivationCode={handleRevokeActivationCode}
           onReturnToApp={() => setIsDeveloperConsoleOpen(false)}
           onLogoutDeveloper={handleDeveloperLogout}
         />
@@ -2259,7 +2433,11 @@ export default function App() {
           lockedFeatureId={premiumModalState.featureId}
           developerConfig={developerConfig}
           activeLicense={validActiveLicense}
-          onActivateLicense={handleActivateLicense}
+          currentDeviceId={currentDeviceId}
+          currentDeviceLabel={currentDeviceLabel}
+          purchaseRequests={purchaseRequests}
+          onSubmitPurchaseRequest={handleSubmitPurchaseRequest}
+          onRedeemCode={handleRedeemCode}
           onDeactivateLicense={handleDeactivateLicense}
         />
       </FeatureGateProvider>
@@ -2270,6 +2448,10 @@ export default function App() {
     <FeatureGateProvider
       developerConfig={developerConfig}
       activeLicense={validActiveLicense}
+      rawActiveLicense={activeLicense}
+      currentDeviceId={currentDeviceId}
+      activationCodes={activationCodes}
+      hasSyncedCodes={hasSyncedActivationCodes}
       isDeveloperLoggedIn={isDeveloperLoggedIn}
       developerBypassLocks={developerBypassLocks}
       onOpenPremiumModal={openPremiumModal}
@@ -2304,14 +2486,6 @@ export default function App() {
       onOpenNotifications={() =>
         guardFeature('mod_notifications', () => setIsNotificationModalOpen(true))
       }
-      isDeveloperLoggedIn={isDeveloperLoggedIn}
-      onOpenDeveloperAction={() => {
-        if (isDeveloperLoggedIn) {
-          setIsDeveloperConsoleOpen(true);
-        } else {
-          setIsDeveloperLoginOpen(true);
-        }
-      }}
     >
       {/* Main Viewport Container */}
       <main className={`flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-3.5 sm:py-6 ${receiptInvoice ? 'print:hidden' : ''}`}>
@@ -2755,7 +2929,10 @@ export default function App() {
             <span>Hak Cipta &copy; 2026 {developerConfig.developerName || 'Denuda'}</span>
             <span aria-hidden="true">&middot;</span>
             <span>
-              Developer: <strong className="text-slate-700">{developerConfig.developerName || 'Denuda'}</strong>
+              <span onClick={handleSecretDeveloperTap} className="select-none">
+                Developer
+              </span>
+              : <strong className="text-slate-700">{developerConfig.developerName || 'Denuda'}</strong>
             </span>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px]">
@@ -2868,21 +3045,6 @@ export default function App() {
                 <span aria-hidden="true">&middot;</span>
               </>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                if (isDeveloperLoggedIn) {
-                  setIsDeveloperConsoleOpen(true);
-                } else {
-                  setIsDeveloperLoginOpen(true);
-                }
-              }}
-              className="text-slate-700 hover:text-white hover:bg-slate-900 font-semibold flex items-center gap-1 bg-slate-100 px-2 py-0.5 rounded-md transition-colors"
-              title="Masuk ke Halaman Kontrol Mode Developer"
-            >
-              <Terminal className="w-3 h-3 text-emerald-600" />
-              <span>{isDeveloperLoggedIn ? 'Console Developer' : 'Mode Developer'}</span>
-            </button>
           </div>
         </div>
       </footer>
@@ -3099,7 +3261,11 @@ export default function App() {
         lockedFeatureId={premiumModalState.featureId}
         developerConfig={developerConfig}
         activeLicense={validActiveLicense}
-        onActivateLicense={handleActivateLicense}
+        currentDeviceId={currentDeviceId}
+        currentDeviceLabel={currentDeviceLabel}
+        purchaseRequests={purchaseRequests}
+        onSubmitPurchaseRequest={handleSubmitPurchaseRequest}
+        onRedeemCode={handleRedeemCode}
         onDeactivateLicense={handleDeactivateLicense}
       />
 

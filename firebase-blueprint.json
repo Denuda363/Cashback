@@ -208,6 +208,60 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["username", "password", "developerName", "featureStates", "packages", "updatedAt"]
+    },
+    "PackagePurchaseRequest": {
+      "title": "PackagePurchaseRequest",
+      "description": "Pengajuan pembelian paket aktivasi oleh pengguna yang menunggu ACC Developer sebelum kode akses diterbitkan",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "packageId": { "type": "string" },
+        "packageName": { "type": "string" },
+        "packagePrice": { "type": "number" },
+        "durationDays": { "type": ["number", "null"] },
+        "unlockAllPremium": { "type": "boolean" },
+        "featureIds": { "type": "array", "items": { "type": "string" } },
+        "buyerName": { "type": "string" },
+        "buyerWhatsapp": { "type": "string" },
+        "buyerNote": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "deviceLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "claimed"] },
+        "issuedCode": { "type": "string" },
+        "requestedAt": { "type": "string" },
+        "reviewedAt": { "type": "string" },
+        "reviewedBy": { "type": "string" },
+        "developerNote": { "type": "string" },
+        "claimedAt": { "type": "string" }
+      },
+      "required": ["id", "packageId", "packageName", "packagePrice", "buyerName", "buyerWhatsapp", "deviceId", "status", "requestedAt"]
+    },
+    "ActivationCodeRecord": {
+      "title": "ActivationCodeRecord",
+      "description": "Kode aktivasi unik 1 kali pakai yang terikat permanen ke 1 perangkat saat diklaim",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "code": { "type": "string" },
+        "packageId": { "type": "string" },
+        "packageName": { "type": "string" },
+        "packagePrice": { "type": "number" },
+        "durationDays": { "type": ["number", "null"] },
+        "unlockAllPremium": { "type": "boolean" },
+        "featureIds": { "type": "array", "items": { "type": "string" } },
+        "purchaseRequestId": { "type": "string" },
+        "issuedToName": { "type": "string" },
+        "assignedDeviceId": { "type": "string" },
+        "status": { "type": "string", "enum": ["available", "redeemed", "revoked"] },
+        "redeemedByDeviceId": { "type": "string" },
+        "redeemedDeviceLabel": { "type": "string" },
+        "redeemedAt": { "type": "string" },
+        "expiresAt": { "type": ["string", "null"] },
+        "revokedAt": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "code", "packageId", "packageName", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -238,6 +292,15 @@
     "/developer/{docId}": {
       "schema": { "$ref": "#/entities/DeveloperConfig" },
       "description": "Konfigurasi Mode Developer, kontrol status fitur, dan paket aktivasi lisensi"
+    },
+    "/package_purchase_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PackagePurchaseRequest" },
+      "description": "Antrean pembelian paket aktivasi pengguna yang menunggu persetujuan ACC Developer"
+    },
+    "/activation_codes/{codeId}": {
+      "schema": { "$ref": "#/entities/ActivationCodeRecord" },
+      "description": "Registri kode akses unik 1 kali pakai yang terikat ke 1 perangkat saat diklaim"
     }
   }
 }
+

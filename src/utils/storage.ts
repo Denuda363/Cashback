@@ -1,6 +1,7 @@
 import { DEFAULT_SETTINGS } from '../data/initialData';
 import {
   ActiveTab,
+  ActivationCodeRecord,
   AppRole,
   AppTheme,
   CashbackSettings,
@@ -14,6 +15,7 @@ import {
   Invoice,
   NavPosition,
   CustomerBenefitType,
+  PackagePurchaseRequest,
   RedeemedLicense,
   TransactionNotification,
 } from '../types/cashback';
@@ -37,8 +39,10 @@ const DEVICE_NOTIF_ENABLED_KEY = 'cashback_app_device_notif_enabled_v1';
 const DEVICE_ID_KEY = 'cashback_app_device_id_v1';
 const PENDING_NOTIFICATIONS_KEY = 'cashback_app_pending_notifs_v1';
 const DEVELOPER_CONFIG_KEY = 'cashback_app_developer_config_v1';
-const ACTIVE_LICENSE_KEY = 'cashback_app_active_license_v1';
+const ACTIVE_LICENSE_KEY = 'cashback_app_active_license_v2';
 const DEVELOPER_SESSION_KEY = 'cashback_app_developer_session_v1';
+const PURCHASE_REQUESTS_CACHE_KEY = 'cashback_app_purchase_requests_v1';
+const ACTIVATION_CODES_CACHE_KEY = 'cashback_app_activation_codes_v1';
 const SUPERUSER_ADMIN_PIN = '151219';
 
 const VALID_TABS: ActiveTab[] = [
@@ -1437,8 +1441,8 @@ export const DEFAULT_DEVELOPER_CONFIG: DeveloperConfig = {
     {
       id: 'pkg-pro-full',
       name: 'Paket Aktivasi Pro Lengkap',
-      code: 'DENUDA-PRO-2026',
-      description: 'Membuka seluruh fitur premium di aplikasi tanpa batas.',
+      code: 'KATALOG-PRO',
+      description: 'Membuka seluruh fitur premium di aplikasi tanpa batas untuk 1 perangkat.',
       price: 250000,
       durationDays: null,
       unlockAllPremium: true,
@@ -1542,6 +1546,44 @@ export function saveDeveloperSessionActive(active: boolean): void {
   }
 }
 
+export function loadStoredPurchaseRequests(): PackagePurchaseRequest[] {
+  try {
+    const raw = localStorage.getItem(PURCHASE_REQUESTS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PackagePurchaseRequest[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredPurchaseRequests(requests: PackagePurchaseRequest[]): void {
+  try {
+    localStorage.setItem(PURCHASE_REQUESTS_CACHE_KEY, JSON.stringify(requests));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadStoredActivationCodes(): ActivationCodeRecord[] {
+  try {
+    const raw = localStorage.getItem(ACTIVATION_CODES_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ActivationCodeRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredActivationCodes(codes: ActivationCodeRecord[]): void {
+  try {
+    localStorage.setItem(ACTIVATION_CODES_CACHE_KEY, JSON.stringify(codes));
+  } catch {
+    // ignore
+  }
+}
+
 export function verifyDeveloperLogin(
   inputUsername: string,
   inputPassword: string,
@@ -1556,36 +1598,94 @@ export function verifyDeveloperLogin(
 
 export function isLicenseValidForConfig(
   license: RedeemedLicense | null,
-  config: DeveloperConfig
+  _config: DeveloperConfig,
+  currentDeviceId?: string,
+  activationCodes?: ActivationCodeRecord[],
+  hasSyncedCodes = false
 ): boolean {
-  if (!license) return false;
-  const matchedPkg = config.packages.find(
-    (p) =>
-      p.id === license.packageId ||
-      p.code.trim().toUpperCase() === license.code.trim().toUpperCase()
-  );
-  if (!matchedPkg || !matchedPkg.isActive) return false;
+  if (!license || !license.code) return false;
+
+  // Strict 1-device binding check
+  if (!license.deviceId) return false;
+  if (currentDeviceId && license.deviceId !== currentDeviceId) {
+    return false;
+  }
+
+  // Expiry check
   if (license.expiresAt) {
     const expMs = new Date(license.expiresAt).getTime();
     if (!Number.isNaN(expMs) && expMs < Date.now()) {
       return false;
     }
   }
+
+  const cleanCode = license.code.trim().toUpperCase();
+  const matchedRecord = activationCodes?.find(
+    (c) => c.code.trim().toUpperCase() === cleanCode
+  );
+
+  if (matchedRecord) {
+    if (matchedRecord.status !== 'redeemed') return false;
+    if (
+      currentDeviceId &&
+      matchedRecord.redeemedByDeviceId &&
+      matchedRecord.redeemedByDeviceId !== currentDeviceId
+    ) {
+      return false;
+    }
+    if (matchedRecord.expiresAt) {
+      const recExpMs = new Date(matchedRecord.expiresAt).getTime();
+      if (!Number.isNaN(recExpMs) && recExpMs < Date.now()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // If cloud activation_codes collection has finished syncing and this code does not exist there, reject
+  if (hasSyncedCodes) {
+    return false;
+  }
+
+  // Offline / pre-sync grace while deviceId matches
   return true;
 }
 
 export function isLicenseCoveringFeature(
   featureId: string,
   config: DeveloperConfig,
-  license: RedeemedLicense | null
+  license: RedeemedLicense | null,
+  currentDeviceId?: string,
+  activationCodes?: ActivationCodeRecord[],
+  hasSyncedCodes = false
 ): boolean {
-  if (!isLicenseValidForConfig(license, config) || !license) return false;
-  const matchedPkg = config.packages.find(
-    (p) =>
-      p.id === license.packageId ||
-      p.code.trim().toUpperCase() === license.code.trim().toUpperCase()
+  if (
+    !isLicenseValidForConfig(license, config, currentDeviceId, activationCodes, hasSyncedCodes) ||
+    !license
+  ) {
+    return false;
+  }
+
+  const cleanCode = license.code.trim().toUpperCase();
+  const matchedRecord = activationCodes?.find(
+    (c) => c.code.trim().toUpperCase() === cleanCode
   );
-  if (!matchedPkg || !matchedPkg.isActive) return false;
+  if (matchedRecord) {
+    return Boolean(
+      matchedRecord.unlockAllPremium ||
+        (Array.isArray(matchedRecord.featureIds) && matchedRecord.featureIds.includes(featureId))
+    );
+  }
+
+  if (typeof license.unlockAllPremium === 'boolean') {
+    return Boolean(
+      license.unlockAllPremium ||
+        (Array.isArray(license.featureIds) && license.featureIds.includes(featureId))
+    );
+  }
+
+  const matchedPkg = config.packages.find((p) => p.id === license.packageId);
+  if (!matchedPkg) return false;
   return Boolean(matchedPkg.unlockAllPremium || matchedPkg.featureIds.includes(featureId));
 }
 
@@ -1600,50 +1700,26 @@ export function checkFeatureAccess(
   featureId: string,
   config: DeveloperConfig,
   license: RedeemedLicense | null,
-  bypassLocks = false
+  bypassLocks = false,
+  currentDeviceId?: string,
+  activationCodes?: ActivationCodeRecord[],
+  hasSyncedCodes = false
 ): FeatureAccessStatus {
   if (bypassLocks) return 'allowed';
   const state = getEffectiveFeatureState(featureId, config);
   if (state === 'disabled') return 'disabled';
   if (state === 'premium') {
-    return isLicenseCoveringFeature(featureId, config, license) ? 'allowed' : 'locked_premium';
+    return isLicenseCoveringFeature(
+      featureId,
+      config,
+      license,
+      currentDeviceId,
+      activationCodes,
+      hasSyncedCodes
+    )
+      ? 'allowed'
+      : 'locked_premium';
   }
   return 'allowed';
 }
 
-export function redeemActivationCode(
-  inputCode: string,
-  config: DeveloperConfig
-): { success: true; license: RedeemedLicense } | { success: false; error: string } {
-  const cleanCode = (inputCode || '').trim().toUpperCase();
-  if (!cleanCode) {
-    return { success: false, error: 'Masukkan kode aktivasi terlebih dahulu.' };
-  }
-  const matchedPkg = config.packages.find(
-    (p) => p.code.trim().toUpperCase() === cleanCode
-  );
-  if (!matchedPkg) {
-    return {
-      success: false,
-      error: 'Kode aktivasi tidak ditemukan. Pastikan kode sesuai dengan yang diberikan Developer.',
-    };
-  }
-  if (!matchedPkg.isActive) {
-    return {
-      success: false,
-      error: `Paket "${matchedPkg.name}" sedang dinonaktifkan oleh Developer.`,
-    };
-  }
-  const now = Date.now();
-  const license: RedeemedLicense = {
-    code: matchedPkg.code.trim().toUpperCase(),
-    packageId: matchedPkg.id,
-    packageName: matchedPkg.name,
-    activatedAt: new Date(now).toISOString(),
-    expiresAt:
-      matchedPkg.durationDays && matchedPkg.durationDays > 0
-        ? new Date(now + matchedPkg.durationDays * 24 * 60 * 60 * 1000).toISOString()
-        : null,
-  };
-  return { success: true, license };
-}

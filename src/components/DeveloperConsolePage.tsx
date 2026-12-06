@@ -24,13 +24,20 @@ import {
   X,
   RefreshCw,
   AlertCircle,
+  ShoppingBag,
+  Smartphone,
+  Clock,
+  Ban as BanIcon,
 } from 'lucide-react';
 import {
+  ActivationCodeRecord,
   ActivationPackage,
   DeveloperConfig,
   FeatureCategory,
   FeatureSize,
   FeatureState,
+  PackagePurchaseRequest,
+  PurchaseRequestStatus,
 } from '../types/cashback';
 import {
   FEATURE_CATEGORY_LABELS,
@@ -41,14 +48,20 @@ import { formatRupiah } from '../utils/cashbackCalculator';
 import { DEFAULT_DEVELOPER_CONFIG } from '../utils/storage';
 import { ConfirmDialog } from './ConfirmDialog';
 
-type ConsoleSection = 'features' | 'packages' | 'account';
+type ConsoleSection = 'features' | 'packages' | 'orders' | 'account';
 
 interface DeveloperConsolePageProps {
   developerConfig: DeveloperConfig;
+  purchaseRequests: PackagePurchaseRequest[];
+  activationCodes: ActivationCodeRecord[];
   isSavingCloud?: boolean;
   developerBypassLocks: boolean;
   onToggleBypassLocks: (bypass: boolean) => void;
   onUpdateConfig: (nextConfig: DeveloperConfig, toastText?: string) => Promise<void>;
+  onApprovePurchaseRequest: (request: PackagePurchaseRequest, developerNote?: string) => Promise<void>;
+  onRejectPurchaseRequest: (request: PackagePurchaseRequest, developerNote?: string) => Promise<void>;
+  onIssueSingleUseCode: (pkg: ActivationPackage, issuedToName?: string) => Promise<ActivationCodeRecord>;
+  onRevokeActivationCode: (codeRecord: ActivationCodeRecord) => Promise<void>;
   onReturnToApp: () => void;
   onLogoutDeveloper: () => void;
 }
@@ -62,15 +75,32 @@ const generateRandomCode = (prefix = 'DENUDA') => {
 
 export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
   developerConfig,
+  purchaseRequests,
+  activationCodes,
   isSavingCloud = false,
   developerBypassLocks,
   onToggleBypassLocks,
   onUpdateConfig,
+  onApprovePurchaseRequest,
+  onRejectPurchaseRequest,
+  onIssueSingleUseCode,
+  onRevokeActivationCode,
   onReturnToApp,
   onLogoutDeveloper,
 }) => {
   const [section, setSection] = useState<ConsoleSection>('features');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+
+  // Orders & Single-Use Codes State
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | PurchaseRequestStatus>('all');
+  const [noteByRequestId, setNoteByRequestId] = useState<Record<string, string>>({});
+  const [processingRequestId, setProcessingRequestId] = useState<string | null>(null);
+  const [manualPkgId, setManualPkgId] = useState<string>(() => developerConfig.packages[0]?.id || '');
+  const [manualBuyerName, setManualBuyerName] = useState('');
+  const [isIssuingManual, setIsIssuingManual] = useState(false);
+  const [copiedCodeStr, setCopiedCodeStr] = useState<string | null>(null);
+  const [revokingCode, setRevokingCode] = useState<ActivationCodeRecord | null>(null);
+  const [orderActionFeedback, setOrderActionFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Feature Catalog Filters
   const [sizeFilter, setSizeFilter] = useState<'all' | FeatureSize>('all');
@@ -400,9 +430,95 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
     });
   };
 
+  const pendingOrdersCount = useMemo(
+    () => purchaseRequests.filter((r) => r.status === 'pending').length,
+    [purchaseRequests]
+  );
+
+  const filteredOrders = useMemo(() => {
+    if (orderStatusFilter === 'all') return purchaseRequests;
+    return purchaseRequests.filter((r) => r.status === orderStatusFilter);
+  }, [purchaseRequests, orderStatusFilter]);
+
+  const handleCopySingleCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCodeStr(code);
+      setTimeout(() => setCopiedCodeStr(null), 1600);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleApproveOrder = async (req: PackagePurchaseRequest) => {
+    setOrderActionFeedback(null);
+    setProcessingRequestId(req.id);
+    try {
+      await onApprovePurchaseRequest(req, noteByRequestId[req.id]);
+      setOrderActionFeedback({
+        type: 'ok',
+        text: `Pembelian dari ${req.buyerName} berhasil di-ACC dan kode unik 1x pakai telah diterbitkan ke perangkat pembeli.`,
+      });
+    } catch (err) {
+      setOrderActionFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memproses ACC pembelian.',
+      });
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
+
+  const handleRejectOrder = async (req: PackagePurchaseRequest) => {
+    setOrderActionFeedback(null);
+    setProcessingRequestId(req.id);
+    try {
+      await onRejectPurchaseRequest(req, noteByRequestId[req.id]);
+      setOrderActionFeedback({
+        type: 'ok',
+        text: `Pengajuan dari ${req.buyerName} ditolak.`,
+      });
+    } catch (err) {
+      setOrderActionFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menolak pengajuan.',
+      });
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
+
+  const handleIssueManualCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOrderActionFeedback(null);
+    const targetPkg =
+      developerConfig.packages.find((p) => p.id === manualPkgId) || developerConfig.packages[0];
+    if (!targetPkg) {
+      setOrderActionFeedback({ type: 'err', text: 'Buat paket aktivasi terlebih dahulu.' });
+      return;
+    }
+    setIsIssuingManual(true);
+    try {
+      const created = await onIssueSingleUseCode(targetPkg, manualBuyerName.trim() || undefined);
+      setManualBuyerName('');
+      setOrderActionFeedback({
+        type: 'ok',
+        text: `Kode unik 1x pakai "${created.code}" untuk paket "${targetPkg.name}" berhasil diterbitkan.`,
+      });
+    } catch (err) {
+      setOrderActionFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menerbitkan kode 1x pakai.',
+      });
+    } finally {
+      setIsIssuingManual(false);
+    }
+  };
+
   const sectionLabelMap: Record<ConsoleSection, string> = {
     features: 'Kontrol Fitur (Kecil – Besar)',
-    packages: 'Paket Aktivasi & Lisensi',
+    packages: 'Paket Aktivasi & Katalog',
+    orders: 'Pesanan Pembelian & Kode 1x Pakai (ACC)',
     account: 'Akun & Pengaturan Paywall',
   };
 
@@ -476,6 +592,35 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
             </span>
             <span className={`font-mono tabular-nums text-[11px] ${section === 'packages' ? 'text-amber-300' : 'text-slate-400'}`}>
               {developerConfig.packages.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSection('orders');
+              setIsMobileSidebarOpen(false);
+            }}
+            className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+              section === 'orders'
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <ShoppingBag className={`w-4 h-4 shrink-0 ${section === 'orders' ? 'text-emerald-400' : 'text-slate-500'}`} />
+              <span className="truncate">Pesanan &amp; ACC</span>
+            </span>
+            <span
+              className={`font-mono tabular-nums text-[11px] ${
+                pendingOrdersCount > 0
+                  ? 'px-1.5 py-0.5 rounded-full bg-amber-500 text-white font-bold'
+                  : section === 'orders'
+                    ? 'text-emerald-300'
+                    : 'text-slate-400'
+              }`}
+            >
+              {pendingOrdersCount > 0 ? pendingOrdersCount : activationCodes.length}
             </span>
           </button>
 
@@ -1194,7 +1339,7 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
                         </div>
                       </div>
 
-                      <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                      <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
                         <button
                           type="button"
                           onClick={() => handleTogglePackageActive(pkg.id)}
@@ -1204,10 +1349,26 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
                               : 'border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
                           }`}
                         >
-                          {pkg.isActive ? 'Cabut / Nonaktifkan' : 'Aktifkan Kembali'}
+                          {pkg.isActive ? 'Nonaktifkan' : 'Aktifkan Kembali'}
                         </button>
 
                         <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const created = await onIssueSingleUseCode(pkg);
+                              setOrderActionFeedback({
+                                type: 'ok',
+                                text: `Kode 1x pakai "${created.code}" untuk "${pkg.name}" berhasil diterbitkan.`,
+                              });
+                              setSection('orders');
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold flex items-center gap-1"
+                            title="Terbitkan kode unik 1x pakai untuk 1 perangkat"
+                          >
+                            <KeyRound className="w-3 h-3 text-emerald-400" />
+                            <span>Terbitkan Kode 1x</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => openEditPackageForm(pkg)}
@@ -1231,6 +1392,331 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
                 </div>
               )}
             </>
+          )}
+
+          {/* ===============================================================
+           * SECTION 2B: PURCHASE REQUESTS (ACC) & SINGLE-USE 1-DEVICE CODES
+           * =============================================================== */}
+          {section === 'orders' && (
+            <div className="space-y-5">
+              {/* Metrics */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="bg-white border border-slate-200 rounded-xl p-3.5">
+                  <div className="text-[11px] font-medium text-slate-500">Menunggu ACC</div>
+                  <div className="text-xl font-extrabold text-amber-700 font-mono tabular-nums mt-1">
+                    {purchaseRequests.filter((r) => r.status === 'pending').length}
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-3.5">
+                  <div className="text-[11px] font-medium text-slate-500">Di-ACC (Siap Klaim)</div>
+                  <div className="text-xl font-extrabold text-emerald-700 font-mono tabular-nums mt-1">
+                    {purchaseRequests.filter((r) => r.status === 'approved').length}
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-3.5">
+                  <div className="text-[11px] font-medium text-slate-500">Kode Terpakai (1/1)</div>
+                  <div className="text-xl font-extrabold text-slate-900 font-mono tabular-nums mt-1">
+                    {activationCodes.filter((c) => c.status === 'redeemed').length}
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-3.5">
+                  <div className="text-[11px] font-medium text-slate-500">Kode Belum Diklaim</div>
+                  <div className="text-xl font-extrabold text-indigo-700 font-mono tabular-nums mt-1">
+                    {activationCodes.filter((c) => c.status === 'available').length}
+                  </div>
+                </div>
+              </div>
+
+              {orderActionFeedback && (
+                <div
+                  className={`p-3 rounded-xl border flex items-center gap-2 text-xs font-semibold ${
+                    orderActionFeedback.type === 'ok'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border-rose-200 text-rose-700'
+                  }`}
+                >
+                  {orderActionFeedback.type === 'ok' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{orderActionFeedback.text}</span>
+                </div>
+              )}
+
+              {/* Panel 1: Antrean Pengajuan Pembelian Pengguna */}
+              <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
+                      Antrean Pembelian Paket Pengguna (Butuh ACC Developer)
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      ACC pembelian akan otomatis menerbitkan kode unik 1x pakai yang hanya bisa diklaim di perangkat pembeli.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg text-[11px]">
+                    {(
+                      [
+                        { id: 'all', label: 'Semua' },
+                        { id: 'pending', label: 'Menunggu ACC' },
+                        { id: 'approved', label: 'Disetujui' },
+                        { id: 'claimed', label: 'Sudah Diklaim' },
+                        { id: 'rejected', label: 'Ditolak' },
+                      ] as const
+                    ).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setOrderStatusFilter(item.id)}
+                        className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                          orderStatusFilter === item.id
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {filteredOrders.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500 space-y-1">
+                    <ShoppingBag className="w-7 h-7 text-slate-300 mx-auto" />
+                    <div className="font-semibold text-slate-700">Belum ada pengajuan pembelian pada filter ini.</div>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {filteredOrders.map((req) => (
+                      <div key={req.id} className="p-4 space-y-3 text-xs">
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-extrabold text-slate-900 text-sm">
+                                {req.buyerName}
+                              </span>
+                              <span className="font-mono text-slate-600">WA: {req.buyerWhatsapp}</span>
+                              <span
+                                className={`text-[11px] font-bold ${
+                                  req.status === 'pending'
+                                    ? 'text-amber-700'
+                                    : req.status === 'approved'
+                                      ? 'text-emerald-700'
+                                      : req.status === 'claimed'
+                                        ? 'text-indigo-700'
+                                        : 'text-rose-700'
+                                }`}
+                              >
+                                &middot;{' '}
+                                {req.status === 'pending'
+                                  ? 'Menunggu ACC'
+                                  : req.status === 'approved'
+                                    ? 'Di-ACC · Menunggu Klaim'
+                                    : req.status === 'claimed'
+                                      ? 'Sudah Diklaim (Aktif)'
+                                      : 'Ditolak'}
+                              </span>
+                            </div>
+
+                            <div className="text-slate-700 font-semibold">
+                              Paket: {req.packageName} ({formatRupiah(req.packagePrice)}) &middot;{' '}
+                              {req.durationDays ? `${req.durationDays} Hari` : 'Selamanya'}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+                              <span className="flex items-center gap-1">
+                                <Smartphone className="w-3 h-3" />
+                                {req.deviceLabel} (ID: {req.deviceId})
+                              </span>
+                              <span className="flex items-center gap-1">
+                                <Clock className="w-3 h-3" />
+                                {new Date(req.requestedAt).toLocaleString('id-ID')}
+                              </span>
+                            </div>
+
+                            {req.buyerNote && (
+                              <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 text-[11px]">
+                                Catatan pembeli: {req.buyerNote}
+                              </div>
+                            )}
+                          </div>
+
+                          {req.issuedCode && (
+                            <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center gap-2 shrink-0">
+                              <KeyRound className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              <span className="font-mono font-bold text-slate-900">
+                                {req.issuedCode}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopySingleCode(req.issuedCode!)}
+                                className="px-2 py-0.5 rounded bg-white border border-emerald-200 text-[10.5px] font-semibold text-emerald-800"
+                              >
+                                {copiedCodeStr === req.issuedCode ? 'Disalin' : 'Salin'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {req.status === 'pending' && (
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+                            <input
+                              type="text"
+                              value={noteByRequestId[req.id] || ''}
+                              onChange={(e) =>
+                                setNoteByRequestId((prev) => ({ ...prev, [req.id]: e.target.value }))
+                              }
+                              placeholder="Catatan Developer / alasan penolakan (opsional)"
+                              className="flex-1 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-hidden focus:ring-1 focus:ring-slate-900"
+                            />
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={processingRequestId === req.id}
+                                onClick={() => handleApproveOrder(req)}
+                                className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>ACC &amp; Terbitkan Kode 1x</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={processingRequestId === req.id}
+                                onClick={() => handleRejectOrder(req)}
+                                className="px-3 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-semibold whitespace-nowrap shrink-0"
+                              >
+                                Tolak
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Panel 2: Manual Single-Use Code Generator + Issued Codes Registry */}
+              <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 space-y-3">
+                  <div>
+                    <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
+                      Registri Kode Aktivasi 1x Pakai (Terikat 1 Perangkat)
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      Setiap kode hanya dapat diklaim 1 kali pada 1 perangkat. Kode yang sudah diklaim tidak dapat digunakan ulang di perangkat mana pun.
+                    </p>
+                  </div>
+
+                  <form
+                    onSubmit={handleIssueManualCode}
+                    className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1"
+                  >
+                    <select
+                      value={manualPkgId}
+                      onChange={(e) => setManualPkgId(e.target.value)}
+                      className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800"
+                    >
+                      {developerConfig.packages.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({formatRupiah(p.price)})
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={manualBuyerName}
+                      onChange={(e) => setManualBuyerName(e.target.value)}
+                      placeholder="Nama pembeli (opsional untuk penjualan WA manual)"
+                      className="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isIssuingManual}
+                      className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Terbitkan Kode 1x Pakai</span>
+                    </button>
+                  </form>
+                </div>
+
+                {activationCodes.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500">
+                    Belum ada kode akses 1x pakai yang diterbitkan.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {activationCodes.map((rec) => (
+                      <div
+                        key={rec.id}
+                        className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-extrabold text-slate-900 text-sm">
+                              {rec.code}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopySingleCode(rec.code)}
+                              className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[10.5px] font-semibold text-slate-700"
+                            >
+                              {copiedCodeStr === rec.code ? 'Disalin' : 'Salin'}
+                            </button>
+                            <span
+                              className={`text-[11px] font-bold ${
+                                rec.status === 'available'
+                                  ? 'text-indigo-700'
+                                  : rec.status === 'redeemed'
+                                    ? 'text-emerald-700'
+                                    : 'text-rose-700'
+                              }`}
+                            >
+                              &middot;{' '}
+                              {rec.status === 'available'
+                                ? 'Tersedia (Belum Diklaim)'
+                                : rec.status === 'redeemed'
+                                  ? 'Terpakai (1/1 Terkunci)'
+                                  : 'Dicabut'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-600">
+                            Paket: <strong>{rec.packageName}</strong>
+                            {rec.issuedToName ? ` · Pembeli: ${rec.issuedToName}` : ''}
+                            {rec.durationDays ? ` · ${rec.durationDays} Hari` : ' · Selamanya'}
+                          </div>
+                          {rec.status === 'redeemed' && (
+                            <div className="text-[11px] text-emerald-800 font-mono">
+                              Terikat ke perangkat: {rec.redeemedDeviceLabel || '-'} ({rec.redeemedByDeviceId}) &middot;{' '}
+                              {rec.redeemedAt ? new Date(rec.redeemedAt).toLocaleString('id-ID') : ''}
+                            </div>
+                          )}
+                          {rec.status === 'available' && rec.assignedDeviceId && (
+                            <div className="text-[11px] text-slate-500 font-mono">
+                              Khusus perangkat pemesan: {rec.assignedDeviceId}
+                            </div>
+                          )}
+                        </div>
+
+                        {rec.status !== 'revoked' && (
+                          <button
+                            type="button"
+                            onClick={() => setRevokingCode(rec)}
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-semibold flex items-center gap-1 self-start sm:self-center shrink-0"
+                          >
+                            <BanIcon className="w-3 h-3" />
+                            <span>Cabut Kode</span>
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
           )}
 
           {/* ===============================================================
@@ -1443,11 +1929,27 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
       <ConfirmDialog
         isOpen={Boolean(deletingPackage)}
         title="Hapus Paket Aktivasi?"
-        message={`Paket "${deletingPackage?.name}" (${deletingPackage?.code}) akan dihapus permanen. Pengguna yang memakai kode ini tidak lagi dapat memverifikasi fitur premium.`}
+        message={`Paket "${deletingPackage?.name}" akan dihapus dari daftar katalog penawaran.`}
         confirmLabel="Hapus Paket"
         isDestructive
         onConfirm={handleConfirmDeletePackage}
         onCancel={() => setDeletingPackage(null)}
+      />
+
+      {/* Confirm Revoke Activation Code */}
+      <ConfirmDialog
+        isOpen={Boolean(revokingCode)}
+        title="Cabut Kode Aktivasi?"
+        message={`Kode "${revokingCode?.code}" akan dicabut permanen dan perangkat yang memakai kode ini langsung kehilangan akses fitur premium.`}
+        confirmLabel="Cabut Akses"
+        isDestructive
+        onConfirm={async () => {
+          if (revokingCode) {
+            await onRevokeActivationCode(revokingCode);
+            setRevokingCode(null);
+          }
+        }}
+        onCancel={() => setRevokingCode(null)}
       />
     </div>
   );

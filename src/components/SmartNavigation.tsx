@@ -19,7 +19,6 @@ import {
   Bell,
   AlertCircle,
   Crown,
-  Terminal,
 } from 'lucide-react';
 import { ActiveTab, AppRole, AppTheme, NavPosition } from '../types/cashback';
 import { PWAInstallButton } from './PWAInstallPrompt';
@@ -48,8 +47,6 @@ interface SmartNavigationProps {
   onOpenCancelApprovals?: () => void;
   unreadNotificationsCount?: number;
   onOpenNotifications?: () => void;
-  isDeveloperLoggedIn?: boolean;
-  onOpenDeveloperAction?: () => void;
   children: React.ReactNode;
 }
 
@@ -295,8 +292,6 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
   onOpenCancelApprovals,
   unreadNotificationsCount = 0,
   onOpenNotifications,
-  isDeveloperLoggedIn = false,
-  onOpenDeveloperAction,
   children,
 }) => {
   const { isVisible, isPremiumLocked, isAllowed, guardFeature } = useFeatureGate();
@@ -867,30 +862,6 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                 </span>
                 {!showCollapsed && (
                   <span className="text-[10px] text-slate-400 font-medium">&copy; Denuda</span>
-                )}
-              </button>
-            )}
-
-            {onOpenDeveloperAction && (
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenDeveloperAction();
-                  setIsMobileMenuOpen(false);
-                }}
-                title={isDeveloperLoggedIn ? 'Buka Halaman Kontrol Developer' : 'Login Mode Developer'}
-                className={`w-full py-1.5 px-2 text-[11px] font-semibold rounded-lg border transition-colors flex items-center ${
-                  isDeveloperLoggedIn
-                    ? 'bg-slate-900 text-emerald-300 border-slate-800 hover:bg-slate-800'
-                    : 'bg-white text-slate-600 hover:text-slate-900 border-slate-200 hover:bg-slate-100'
-                } ${showCollapsed ? 'justify-center gap-1 text-[10px]' : 'justify-between px-2.5'}`}
-              >
-                <span className="flex items-center gap-1.5">
-                  <Terminal className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                  <span>{showCollapsed ? 'Dev' : isDeveloperLoggedIn ? 'Console Dev' : 'Mode Developer'}</span>
-                </span>
-                {!showCollapsed && isDeveloperLoggedIn && (
-                  <span className="text-[10px] font-bold text-emerald-400">Aktif</span>
                 )}
               </button>
             )}

@@ -18,10 +18,22 @@ import {
   getDocs, 
   onSnapshot, 
   getDocFromServer,
-  writeBatch
+  writeBatch,
+  runTransaction
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { CashbackSettings, CustomerMaster, DeveloperConfig, DisbursementCancelRequest, Invoice, TransactionNotification } from '../types/cashback';
+import {
+  ActivationCodeRecord,
+  ActivationPackage,
+  CashbackSettings,
+  CustomerMaster,
+  DeveloperConfig,
+  DisbursementCancelRequest,
+  Invoice,
+  PackagePurchaseRequest,
+  RedeemedLicense,
+  TransactionNotification,
+} from '../types/cashback';
 import { DEFAULT_DEVELOPER_CONFIG, mergeDeveloperConfig } from '../utils/storage';
 
 // Export Project & Database Identifiers
@@ -127,6 +139,8 @@ export const SYSTEM_COLLECTION = 'system';
 export const CANCEL_REQUESTS_COLLECTION = 'cancel_requests';
 export const NOTIFICATIONS_COLLECTION = 'notifications';
 export const DEVELOPER_COLLECTION = 'developer';
+export const PURCHASE_REQUESTS_COLLECTION = 'package_purchase_requests';
+export const ACTIVATION_CODES_COLLECTION = 'activation_codes';
 export const MAIN_SETTINGS_DOC_ID = 'current_settings';
 export const SYSTEM_INFO_DOC_ID = 'database_info';
 export const DEVELOPER_CONFIG_DOC_ID = 'config';
@@ -247,6 +261,8 @@ export async function ensureFirestoreTablesExist(
             CANCEL_REQUESTS_COLLECTION,
             NOTIFICATIONS_COLLECTION,
             DEVELOPER_COLLECTION,
+            PURCHASE_REQUESTS_COLLECTION,
+            ACTIVATION_CODES_COLLECTION,
           ],
         }));
         seededTables.push('system');
@@ -657,6 +673,327 @@ export async function saveDeveloperConfigToFirestore(config: DeveloperConfig): P
     await setDoc(docRef, sanitized);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// -------------------------------------------------------------
+// Firestore Database Operations: Purchase Requests & 1x Single-Device Activation Codes
+// -------------------------------------------------------------
+export function generateUniqueActivationCode(prefix = 'DN'): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const pick = (len: number) =>
+    Array.from({ length: len }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+  return `${prefix}-${pick(4)}-${pick(4)}-${pick(4)}`;
+}
+
+export function subscribeFirestorePurchaseRequests(
+  onData: (requests: PackagePurchaseRequest[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const colRef = collection(db, PURCHASE_REQUESTS_COLLECTION);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items: PackagePurchaseRequest[] = [];
+      snapshot.forEach((d) => {
+        items.push({
+          id: d.id,
+          ...d.data(),
+        } as PackagePurchaseRequest);
+      });
+      items.sort((a, b) => (b.requestedAt || '').localeCompare(a.requestedAt || ''));
+      onData(items);
+    },
+    (error) => {
+      console.warn('Purchase requests onSnapshot warning:', error);
+      if (onError && error instanceof Error) onError(error);
+    }
+  );
+}
+
+export function subscribeFirestoreActivationCodes(
+  onData: (codes: ActivationCodeRecord[], meta?: { fromCache: boolean }) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const colRef = collection(db, ACTIVATION_CODES_COLLECTION);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items: ActivationCodeRecord[] = [];
+      snapshot.forEach((d) => {
+        items.push({
+          id: d.id,
+          ...d.data(),
+        } as ActivationCodeRecord);
+      });
+      items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      onData(items, { fromCache: snapshot.metadata.fromCache });
+    },
+    (error) => {
+      console.warn('Activation codes onSnapshot warning:', error);
+      if (onError && error instanceof Error) onError(error);
+    }
+  );
+}
+
+export async function createPurchaseRequestInFirestore(
+  req: PackagePurchaseRequest
+): Promise<void> {
+  const path = `${PURCHASE_REQUESTS_COLLECTION}/${req.id}`;
+  try {
+    const docRef = doc(db, PURCHASE_REQUESTS_COLLECTION, req.id);
+    await setDoc(docRef, sanitizeForFirestore(req));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function approvePurchaseRequestAndIssueCode(
+  request: PackagePurchaseRequest,
+  developerName: string,
+  developerNote?: string
+): Promise<{ code: string; codeRecord: ActivationCodeRecord; updatedRequest: PackagePurchaseRequest }> {
+  const reqRef = doc(db, PURCHASE_REQUESTS_COLLECTION, request.id);
+  const nowIso = new Date().toISOString();
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const reqSnap = await tx.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new Error('Pengajuan pembelian tidak ditemukan di server.');
+      }
+      const latestReq = reqSnap.data() as PackagePurchaseRequest;
+      if (latestReq.status !== 'pending') {
+        throw new Error(`Pengajuan ini sudah berstatus "${latestReq.status}".`);
+      }
+
+      // Generate collision-free single-use code
+      let candidateCode = generateUniqueActivationCode('DN');
+      let codeRef = doc(db, ACTIVATION_CODES_COLLECTION, candidateCode);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const existingCodeSnap = await tx.get(codeRef);
+        if (!existingCodeSnap.exists()) break;
+        candidateCode = generateUniqueActivationCode('DN');
+        codeRef = doc(db, ACTIVATION_CODES_COLLECTION, candidateCode);
+      }
+
+      const codeRecord: ActivationCodeRecord = {
+        id: candidateCode,
+        code: candidateCode,
+        packageId: latestReq.packageId,
+        packageName: latestReq.packageName,
+        packagePrice: latestReq.packagePrice,
+        durationDays: latestReq.durationDays ?? null,
+        unlockAllPremium: Boolean(latestReq.unlockAllPremium),
+        featureIds: Array.isArray(latestReq.featureIds) ? latestReq.featureIds : [],
+        purchaseRequestId: latestReq.id,
+        issuedToName: latestReq.buyerName,
+        assignedDeviceId: latestReq.deviceId,
+        status: 'available',
+        createdAt: nowIso,
+        createdBy: developerName,
+      };
+
+      const updatedRequest: PackagePurchaseRequest = {
+        ...latestReq,
+        status: 'approved',
+        issuedCode: candidateCode,
+        reviewedAt: nowIso,
+        reviewedBy: developerName,
+        developerNote: developerNote?.trim() || undefined,
+      };
+
+      tx.set(codeRef, sanitizeForFirestore(codeRecord));
+      tx.set(reqRef, sanitizeForFirestore(updatedRequest), { merge: true });
+
+      return { code: candidateCode, codeRecord, updatedRequest };
+    });
+  } catch (error) {
+    if (error instanceof Error && !error.message.includes('permission-denied')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `${PURCHASE_REQUESTS_COLLECTION}/${request.id}`);
+  }
+}
+
+export async function rejectPurchaseRequestInFirestore(
+  requestId: string,
+  developerName: string,
+  developerNote?: string
+): Promise<void> {
+  const path = `${PURCHASE_REQUESTS_COLLECTION}/${requestId}`;
+  try {
+    const reqRef = doc(db, PURCHASE_REQUESTS_COLLECTION, requestId);
+    await setDoc(
+      reqRef,
+      sanitizeForFirestore({
+        status: 'rejected',
+        reviewedAt: new Date().toISOString(),
+        reviewedBy: developerName,
+        developerNote: developerNote?.trim() || 'Pengajuan ditolak oleh Developer.',
+      }),
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function createSingleUseActivationCodeInFirestore(
+  pkg: ActivationPackage,
+  issuedToName?: string,
+  createdBy = 'Developer'
+): Promise<ActivationCodeRecord> {
+  const code = generateUniqueActivationCode('DN');
+  const nowIso = new Date().toISOString();
+  const record: ActivationCodeRecord = {
+    id: code,
+    code,
+    packageId: pkg.id,
+    packageName: pkg.name,
+    packagePrice: pkg.price,
+    durationDays: pkg.durationDays ?? null,
+    unlockAllPremium: Boolean(pkg.unlockAllPremium),
+    featureIds: Array.isArray(pkg.featureIds) ? pkg.featureIds : [],
+    issuedToName: issuedToName?.trim() || undefined,
+    status: 'available',
+    createdAt: nowIso,
+    createdBy,
+  };
+
+  const path = `${ACTIVATION_CODES_COLLECTION}/${code}`;
+  try {
+    const docRef = doc(db, ACTIVATION_CODES_COLLECTION, code);
+    await setDoc(docRef, sanitizeForFirestore(record));
+    return record;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function revokeActivationCodeInFirestore(codeId: string): Promise<void> {
+  const path = `${ACTIVATION_CODES_COLLECTION}/${codeId}`;
+  try {
+    const docRef = doc(db, ACTIVATION_CODES_COLLECTION, codeId);
+    await setDoc(
+      docRef,
+      sanitizeForFirestore({
+        status: 'revoked',
+        revokedAt: new Date().toISOString(),
+      }),
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function redeemSingleUseCodeInFirestore(
+  inputCode: string,
+  deviceId: string,
+  deviceLabel: string
+): Promise<{ success: true; license: RedeemedLicense } | { success: false; error: string }> {
+  const cleanCode = (inputCode || '').trim().toUpperCase();
+  if (!cleanCode) {
+    return { success: false, error: 'Masukkan kode aktivasi terlebih dahulu.' };
+  }
+  if (!deviceId) {
+    return { success: false, error: 'Identitas perangkat tidak valid. Muat ulang aplikasi.' };
+  }
+
+  const codeRef = doc(db, ACTIVATION_CODES_COLLECTION, cleanCode);
+
+  try {
+    const license = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(codeRef);
+      if (!snap.exists()) {
+        throw new Error('Kode aktivasi tidak ditemukan atau belum diterbitkan oleh Developer.');
+      }
+
+      const data = snap.data() as ActivationCodeRecord;
+
+      if (data.status === 'revoked') {
+        throw new Error('Kode aktivasi ini telah dicabut dan dinonaktifkan oleh Developer.');
+      }
+
+      if (data.status === 'redeemed') {
+        if (data.redeemedByDeviceId === deviceId) {
+          throw new Error(
+            'Kode aktivasi ini sudah pernah diklaim sebelumnya dan hanya dapat diaktifkan 1 kali.'
+          );
+        }
+        const boundLabel = data.redeemedDeviceLabel ? ` (${data.redeemedDeviceLabel})` : '';
+        throw new Error(
+          `Kode aktivasi sudah terpakai pada perangkat lain${boundLabel}. Kode hanya berlaku 1 kali di 1 perangkat.`
+        );
+      }
+
+      if (data.assignedDeviceId && data.assignedDeviceId !== deviceId) {
+        throw new Error(
+          'Kode aktivasi ini khusus diterbitkan untuk perangkat pembeli yang mengajukan pembelian dan tidak dapat digunakan di perangkat lain.'
+        );
+      }
+
+      const nowMs = Date.now();
+      const activatedAt = new Date(nowMs).toISOString();
+      const expiresAt =
+        data.durationDays && data.durationDays > 0
+          ? new Date(nowMs + data.durationDays * 24 * 60 * 60 * 1000).toISOString()
+          : null;
+
+      tx.set(
+        codeRef,
+        sanitizeForFirestore({
+          status: 'redeemed',
+          redeemedByDeviceId: deviceId,
+          redeemedDeviceLabel: deviceLabel,
+          redeemedAt: activatedAt,
+          expiresAt,
+        }),
+        { merge: true }
+      );
+
+      if (data.purchaseRequestId) {
+        const reqRef = doc(db, PURCHASE_REQUESTS_COLLECTION, data.purchaseRequestId);
+        tx.set(
+          reqRef,
+          sanitizeForFirestore({
+            status: 'claimed',
+            claimedAt: activatedAt,
+          }),
+          { merge: true }
+        );
+      }
+
+      const nextLicense: RedeemedLicense = {
+        code: data.code,
+        packageId: data.packageId,
+        packageName: data.packageName,
+        deviceId,
+        unlockAllPremium: Boolean(data.unlockAllPremium),
+        featureIds: Array.isArray(data.featureIds) ? data.featureIds : [],
+        purchaseRequestId: data.purchaseRequestId,
+        activatedAt,
+        expiresAt,
+      };
+
+      return nextLicense;
+    });
+
+    return { success: true, license };
+  } catch (err) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : 'Gagal memverifikasi kode aktivasi ke server. Periksa koneksi internet Anda.';
+    if (message.includes('the client is offline') || message.includes('unavailable')) {
+      return {
+        success: false,
+        error:
+          'Perangkat sedang offline. Aktivasi kode 1x pakai membutuhkan koneksi internet untuk verifikasi 1 perangkat.',
+      };
+    }
+    return { success: false, error: message };
   }
 }
 

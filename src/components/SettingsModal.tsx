@@ -109,7 +109,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   // Navigation Tabs inside Settings
   const [activeTab, setActiveTab] = useState<'rules' | 'company' | 'database'>('rules');
-  const { isVisible, isAllowed, isPremiumLocked, guardFeature, openPremiumModal } = useFeatureGate();
+  const {
+    isVisible,
+    isAllowed,
+    isPremiumLocked,
+    guardFeature,
+    openPremiumModal,
+    activeLicense,
+    rawActiveLicense,
+    activationCodes,
+    developerConfig,
+    currentDeviceId,
+  } = useFeatureGate();
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen]);
 
   const showBook = Boolean(onOpenPrintableBook && isVisible('med_printable_guide_book'));
   const showGuide = Boolean(onOpenGuide && isVisible('med_interactive_guide'));
@@ -855,6 +876,154 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           )}
         </div>
+
+        {/* Live Application License & Remaining Active Time Strip */}
+        {(() => {
+          const targetLicense = activeLicense || rawActiveLicense;
+          const cleanCode = targetLicense?.code?.trim().toUpperCase();
+          const codeRecord = cleanCode
+            ? activationCodes.find((c) => c.code.trim().toUpperCase() === cleanCode)
+            : undefined;
+          const isRevoked = codeRecord?.status === 'revoked';
+          const hasPremiumConfigured =
+            Object.values(developerConfig.featureStates || {}).some((s) => s === 'premium') ||
+            developerConfig.packages.some((p) => p.isActive);
+
+          const expiresAtIso = codeRecord?.expiresAt ?? targetLicense?.expiresAt ?? null;
+          const expiresAtMs = expiresAtIso ? new Date(expiresAtIso).getTime() : null;
+          const activatedAtIso = codeRecord?.redeemedAt ?? targetLicense?.activatedAt ?? null;
+          const activatedAtMs = activatedAtIso ? new Date(activatedAtIso).getTime() : null;
+
+          const isExpired =
+            expiresAtMs !== null && !Number.isNaN(expiresAtMs) && expiresAtMs <= nowMs;
+
+          let tone: 'emerald' | 'amber' | 'rose' | 'slate' = 'slate';
+          let title = 'Belum Aktivasi Paket';
+          let remainingLabel = 'Versi Dasar / Standar';
+          let subNote = 'Klik Aktivasi untuk membuka fitur premium';
+
+          if (isRevoked) {
+            tone = 'rose';
+            title = `Lisensi Dicabut (${targetLicense?.packageName || 'Paket'})`;
+            remainingLabel = 'Tidak Aktif (Dicabut)';
+            subNote = 'Kode akses telah dicabut oleh Developer';
+          } else if (activeLicense && !expiresAtMs) {
+            tone = 'emerald';
+            title = activeLicense.packageName;
+            remainingLabel = 'Aktif Selamanya (Lifetime)';
+            subNote = `Kode ${activeLicense.code} · Tanpa batas waktu`;
+          } else if (activeLicense && expiresAtMs && !Number.isNaN(expiresAtMs)) {
+            const diffMs = Math.max(0, expiresAtMs - nowMs);
+            const days = Math.floor(diffMs / 86_400_000);
+            const hours = Math.floor((diffMs % 86_400_000) / 3_600_000);
+            const mins = Math.floor((diffMs % 3_600_000) / 60_000);
+            const secs = Math.floor((diffMs % 60_000) / 1000);
+
+            tone = diffMs <= 7 * 86_400_000 ? 'amber' : 'emerald';
+            title = activeLicense.packageName;
+            if (days > 0) {
+              remainingLabel = `${days} Hari ${hours} Jam ${mins} Menit lagi`;
+            } else if (hours > 0) {
+              remainingLabel = `${hours} Jam ${mins} Menit ${secs} Detik lagi`;
+            } else {
+              remainingLabel = `${mins} Menit ${secs} Detik lagi`;
+            }
+            subNote = `Berlaku s/d ${new Date(expiresAtMs).toLocaleString('id-ID', {
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}`;
+          } else if (targetLicense && isExpired && expiresAtMs) {
+            tone = 'rose';
+            title = `Masa Aktif Berakhir (${targetLicense.packageName})`;
+            remainingLabel = '0 Hari (Kedaluwarsa)';
+            subNote = `Berakhir pada ${new Date(expiresAtMs).toLocaleString('id-ID', {
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}`;
+          } else if (!hasPremiumConfigured) {
+            tone = 'emerald';
+            title = 'Akses Penuh Standar';
+            remainingLabel = 'Aktif Tanpa Batas Waktu';
+            subNote = 'Seluruh fitur aktif gratis di perangkat ini';
+          }
+
+          const progressPct =
+            activeLicense &&
+            expiresAtMs &&
+            activatedAtMs &&
+            !Number.isNaN(expiresAtMs) &&
+            !Number.isNaN(activatedAtMs) &&
+            expiresAtMs > activatedAtMs
+              ? Math.max(0, Math.min(100, ((expiresAtMs - nowMs) / (expiresAtMs - activatedAtMs)) * 100))
+              : null;
+
+          const boxClass =
+            tone === 'emerald'
+              ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+              : tone === 'amber'
+                ? 'bg-amber-50/80 border-amber-200 text-amber-950'
+                : tone === 'rose'
+                  ? 'bg-rose-50/80 border-rose-200 text-rose-950'
+                  : 'bg-slate-50 border-slate-200 text-slate-900';
+
+          const accentTextClass =
+            tone === 'emerald'
+              ? 'text-emerald-700'
+              : tone === 'amber'
+                ? 'text-amber-700'
+                : tone === 'rose'
+                  ? 'text-rose-700'
+                  : 'text-slate-700';
+
+          return (
+            <div className={`px-4 sm:px-6 py-2.5 border-b flex flex-col gap-1.5 ${boxClass}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Clock className={`w-4 h-4 shrink-0 ${accentTextClass}`} />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="font-bold">Masa Aktif Aplikasi:</span>
+                      <span className={`font-extrabold font-mono tabular-nums ${accentTextClass}`}>
+                        {remainingLabel}
+                      </span>
+                    </div>
+                    <div className="text-[11px] opacity-80 truncate">
+                      {title} &middot; {subNote}
+                    </div>
+                  </div>
+                </div>
+
+                {(hasPremiumConfigured || Boolean(targetLicense)) && (
+                  <button
+                    type="button"
+                    onClick={() => openPremiumModal()}
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    <Crown className="w-3 h-3 text-amber-400" />
+                    <span>{activeLicense ? 'Detail Lisensi' : 'Aktivasi / Perpanjang'}</span>
+                  </button>
+                )}
+              </div>
+
+              {progressPct !== null && (
+                <div className="w-full h-1.5 rounded-full bg-white/80 border border-black/5 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-500 ${
+                      tone === 'amber' ? 'bg-amber-500' : 'bg-emerald-600'
+                    }`}
+                    style={{ width: `${progressPct.toFixed(1)}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Content Form */}
         <form onSubmit={handleSubmit} className="p-3.5 sm:p-6 overflow-y-auto space-y-4 sm:space-y-5 flex-1 text-xs">
@@ -2466,7 +2635,105 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* TAB 3: CLOUD & DATABASE & BACKUP */}
           {activeTab === 'database' && hasDatabaseTab && (
             <div className="space-y-4">
-              
+              {/* Detailed App Validity & License Card */}
+              {(() => {
+                const targetLicense = activeLicense || rawActiveLicense;
+                const cleanCode = targetLicense?.code?.trim().toUpperCase();
+                const codeRecord = cleanCode
+                  ? activationCodes.find((c) => c.code.trim().toUpperCase() === cleanCode)
+                  : undefined;
+                const expiresAtIso = codeRecord?.expiresAt ?? targetLicense?.expiresAt ?? null;
+                const expiresAtMs = expiresAtIso ? new Date(expiresAtIso).getTime() : null;
+                const activatedAtIso = codeRecord?.redeemedAt ?? targetLicense?.activatedAt ?? null;
+                const isRevoked = codeRecord?.status === 'revoked';
+                const isExpired =
+                  expiresAtMs !== null && !Number.isNaN(expiresAtMs) && expiresAtMs <= nowMs;
+
+                let statusLabel = 'Belum Diaktivasi';
+                let remainingText = 'Belum memakai paket lisensi';
+                if (isRevoked) {
+                  statusLabel = 'Dicabut Developer';
+                  remainingText = '0 Hari (Akses Dicabut)';
+                } else if (activeLicense && !expiresAtMs) {
+                  statusLabel = 'Aktif Selamanya';
+                  remainingText = 'Tanpa Batas Waktu (Lifetime)';
+                } else if (activeLicense && expiresAtMs && !Number.isNaN(expiresAtMs)) {
+                  const diffMs = Math.max(0, expiresAtMs - nowMs);
+                  const d = Math.floor(diffMs / 86_400_000);
+                  const h = Math.floor((diffMs % 86_400_000) / 3_600_000);
+                  const m = Math.floor((diffMs % 3_600_000) / 60_000);
+                  const s = Math.floor((diffMs % 60_000) / 1000);
+                  statusLabel = diffMs <= 7 * 86_400_000 ? 'Segera Berakhir' : 'Aktif';
+                  remainingText = `${d} Hari ${h} Jam ${m} Menit ${s} Detik lagi`;
+                } else if (targetLicense && isExpired) {
+                  statusLabel = 'Kedaluwarsa';
+                  remainingText = '0 Hari (Masa Aktif Habis)';
+                } else if (
+                  !Object.values(developerConfig.featureStates || {}).some((s) => s === 'premium') &&
+                  !developerConfig.packages.some((p) => p.isActive)
+                ) {
+                  statusLabel = 'Aktif Gratis';
+                  remainingText = 'Tanpa Batas Waktu';
+                }
+
+                return (
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <h3 className="font-bold text-slate-900 text-xs">
+                          Informasi Masa Aktif &amp; Lisensi Perangkat
+                        </h3>
+                      </div>
+                      <span
+                        className={`text-[11px] font-bold ${
+                          statusLabel === 'Aktif' || statusLabel === 'Aktif Selamanya' || statusLabel === 'Aktif Gratis'
+                            ? 'text-emerald-700'
+                            : statusLabel === 'Segera Berakhir'
+                              ? 'text-amber-700'
+                              : 'text-rose-700'
+                        }`}
+                      >
+                        Status: {statusLabel}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+                      <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                        <div className="text-slate-500">Sisa Masa Aktif Aplikasi</div>
+                        <div className="font-mono font-extrabold text-slate-900 text-xs tabular-nums mt-0.5">
+                          {remainingText}
+                        </div>
+                      </div>
+                      <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                        <div className="text-slate-500">Paket &amp; Kode Aktivasi</div>
+                        <div className="font-bold text-slate-900 mt-0.5 truncate">
+                          {targetLicense ? `${targetLicense.packageName} (${targetLicense.code})` : 'Mode Standar'}
+                        </div>
+                      </div>
+                      <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                        <div className="text-slate-500">Tanggal Aktivasi</div>
+                        <div className="font-mono font-semibold text-slate-800 mt-0.5">
+                          {activatedAtIso
+                            ? new Date(activatedAtIso).toLocaleString('id-ID')
+                            : '-'}
+                        </div>
+                      </div>
+                      <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                        <div className="text-slate-500">Berlaku Sampai / ID Perangkat</div>
+                        <div className="font-mono font-semibold text-slate-800 mt-0.5 truncate">
+                          {expiresAtMs && !Number.isNaN(expiresAtMs)
+                            ? new Date(expiresAtMs).toLocaleString('id-ID')
+                            : targetLicense
+                              ? `Selamanya · ${currentDeviceId || targetLicense.deviceId}`
+                              : currentDeviceId || '-'}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Cloud Sync Status */}
               {showCloudSync && (
                 isPremiumLocked('med_settings_cloud_sync') ? (
