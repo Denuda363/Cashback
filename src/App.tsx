@@ -97,7 +97,7 @@ import { CustomerSummaryView } from './components/CustomerSummaryView';
 import { MasterCustomerList } from './components/MasterCustomerList';
 import { CustomerModal } from './components/CustomerModal';
 import { InvoiceModal } from './components/InvoiceModal';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsPage } from './components/SettingsPage';
 import { ReceiptModal } from './components/ReceiptModal';
 import { ExportModal } from './components/ExportModal';
 import { DateRangeFilterBar } from './components/DateRangeFilterBar';
@@ -718,7 +718,7 @@ export default function App() {
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerMaster | null>(null);
-  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [isSettingsPageOpen, setIsSettingsPageOpen] = useState(false);
   const [receiptInvoice, setReceiptInvoice] = useState<Invoice | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -1113,7 +1113,7 @@ export default function App() {
       setCustomerFilterForInvoices('');
     }
     if (dest === 'settings') {
-      if (appRole === 'admin') setIsSettingsModalOpen(true);
+      if (appRole === 'admin') setIsSettingsPageOpen(true);
       return;
     }
     setActiveTab(dest);
@@ -1144,7 +1144,7 @@ export default function App() {
     saveStoredAppRole('petugas');
     setIsSuperUser(false);
     saveStoredIsSuperUser(false);
-    setIsSettingsModalOpen(false);
+    setIsSettingsPageOpen(false);
     setIsImportModalOpen(false);
     setIsImportCustomerModalOpen(false);
     setIsCustomerModalOpen(false);
@@ -2440,7 +2440,7 @@ export default function App() {
         showToast('Halaman Pengaturan hanya dapat diakses pada Mode Admin.');
         return;
       }
-      guardFeature('tab_settings', () => setIsSettingsModalOpen(true));
+      guardFeature('tab_settings', () => setIsSettingsPageOpen(true));
       return;
     }
     const featureId = TAB_FEATURE_MAP[tab];
@@ -2511,6 +2511,91 @@ export default function App() {
           onRedeemCode={handleRedeemCode}
           onDeactivateLicense={handleDeactivateLicense}
         />
+      </FeatureGateProvider>
+    );
+  }
+
+  // Separate full-screen page when Settings Page is open (Admin Only)
+  if (appRole === 'admin' && isSettingsPageOpen && isFeatureAllowed('tab_settings')) {
+    return (
+      <FeatureGateProvider
+        developerConfig={developerConfig}
+        activeLicense={validActiveLicense}
+        rawActiveLicense={activeLicense}
+        currentDeviceId={currentDeviceId}
+        activationCodes={activationCodes}
+        hasSyncedCodes={hasSyncedActivationCodes}
+        isDeveloperLoggedIn={isDeveloperLoggedIn}
+        developerBypassLocks={developerBypassLocks}
+        onOpenPremiumModal={openPremiumModal}
+        onShowDisabledNotice={(featureName) => showToast(`${featureName} sedang dinonaktifkan oleh Developer.`)}
+      >
+        <SettingsPage
+          onClose={() => setIsSettingsPageOpen(false)}
+          settings={settings}
+          onSaveSettings={handleSaveSettings}
+          onForceSyncCloud={handleForceSyncCloud}
+          isSyncingWithCloud={isSyncingWithCloud}
+          navPosition={navPosition}
+          onChangeNavPosition={handleChangeNavPosition}
+          appTheme={appTheme}
+          onChangeAppTheme={handleChangeAppTheme}
+          clockStyle={clockStyle}
+          onChangeClockStyle={handleChangeClockStyle}
+          invoices={invoices}
+          customers={customers}
+          onBackupData={handleBackupData}
+          onRestoreBackup={handleRestoreBackup}
+          onWipeAllDataPermanent={handleWipeAllDataPermanent}
+          onOpenGuide={() => guardFeature('med_interactive_guide', () => setIsGuideModalOpen(true))}
+          onOpenPrintableBook={() =>
+            guardFeature('med_printable_guide_book', () => setIsPrintableBookOpen(true))
+          }
+        />
+
+        {toastMessage && (
+          <div className="fixed bottom-4 right-4 z-[90] p-3 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs font-medium flex items-center gap-2 shadow-xl animate-in fade-in print:hidden">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{toastMessage}</span>
+          </div>
+        )}
+
+        <UserGuideModal
+          isOpen={isGuideModalOpen}
+          onClose={() => setIsGuideModalOpen(false)}
+          appRole={appRole}
+          onOpenPrintableBook={() =>
+            guardFeature('med_printable_guide_book', () => {
+              setIsGuideModalOpen(false);
+              setIsPrintableBookOpen(true);
+            })
+          }
+          onOpenSettings={() => setIsGuideModalOpen(false)}
+        />
+
+        <PrintableGuideBookModal
+          isOpen={isPrintableBookOpen}
+          onClose={() => setIsPrintableBookOpen(false)}
+          storeName={settings.companyProfile?.companyName || settings.storeName}
+          companyProfile={settings.companyProfile}
+          settings={settings}
+        />
+
+        <PremiumLockModal
+          isOpen={premiumModalState.isOpen}
+          onClose={() => setPremiumModalState({ isOpen: false, featureId: null })}
+          lockedFeatureId={premiumModalState.featureId}
+          developerConfig={developerConfig}
+          activeLicense={validActiveLicense}
+          currentDeviceId={currentDeviceId}
+          currentDeviceLabel={currentDeviceLabel}
+          purchaseRequests={purchaseRequests}
+          onSubmitPurchaseRequest={handleSubmitPurchaseRequest}
+          onRedeemCode={handleRedeemCode}
+          onDeactivateLicense={handleDeactivateLicense}
+        />
+
+        <OfflineIndicator />
       </FeatureGateProvider>
     );
   }
@@ -3023,7 +3108,7 @@ export default function App() {
                 {isFeatureVisible('tab_settings') && (
                   <>
                     <button
-                      onClick={() => guardFeature('tab_settings', () => setIsSettingsModalOpen(true))}
+                      onClick={() => guardFeature('tab_settings', () => setIsSettingsPageOpen(true))}
                       className="hover:text-slate-900"
                     >
                       Pengaturan Aturan ({settings.mode === 'flat' ? `${settings.flatPercentage}% Flat` : 'Tiered'})
@@ -3164,33 +3249,6 @@ export default function App() {
             existingCustomers={customers}
           />
 
-          <SettingsModal
-            isOpen={isSettingsModalOpen}
-            onClose={() => setIsSettingsModalOpen(false)}
-            settings={settings}
-            onSaveSettings={handleSaveSettings}
-            onForceSyncCloud={handleForceSyncCloud}
-            isSyncingWithCloud={isSyncingWithCloud}
-            navPosition={navPosition}
-            onChangeNavPosition={handleChangeNavPosition}
-            appTheme={appTheme}
-            onChangeAppTheme={handleChangeAppTheme}
-            clockStyle={clockStyle}
-            onChangeClockStyle={handleChangeClockStyle}
-            invoices={invoices}
-            customers={customers}
-            onBackupData={handleBackupData}
-            onRestoreBackup={handleRestoreBackup}
-            onWipeAllDataPermanent={handleWipeAllDataPermanent}
-            onOpenGuide={() => guardFeature('med_interactive_guide', () => setIsGuideModalOpen(true))}
-            onOpenPrintableBook={() =>
-              guardFeature('med_printable_guide_book', () => {
-                setIsSettingsModalOpen(false);
-                setIsPrintableBookOpen(true);
-              })
-            }
-          />
-
           <ExportModal
             isOpen={isExportModalOpen}
             onClose={() => setIsExportModalOpen(false)}
@@ -3233,7 +3291,10 @@ export default function App() {
         }
         onOpenSettings={() => {
           if (appRole === 'admin') {
-            guardFeature('tab_settings', () => setIsSettingsModalOpen(true));
+            guardFeature('tab_settings', () => {
+              setIsGuideModalOpen(false);
+              setIsSettingsPageOpen(true);
+            });
           } else {
             guardFeature('med_admin_role', () => setIsAdminPinModalOpen(true));
           }
