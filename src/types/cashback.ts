@@ -318,3 +318,45 @@ export interface RedeemedLicense {
 
 export type FeatureAccessStatus = 'allowed' | 'disabled' | 'locked_premium';
 
+export type AppErrorSeverity = 'critical' | 'error' | 'warning';
+
+export type AppErrorSource =
+  | 'runtime_error'
+  | 'unhandled_rejection'
+  | 'react_boundary'
+  | 'firestore'
+  | 'console_error'
+  | 'network'
+  | 'manual_test';
+
+export type AppErrorStatus = 'open' | 'investigating' | 'resolved';
+
+export interface AppErrorLog {
+  id: string;
+  fingerprint: string;
+  severity: AppErrorSeverity;
+  source: AppErrorSource;
+  status: AppErrorStatus;
+  errorName: string;
+  message: string;
+  stack?: string;
+  componentStack?: string;
+  firestoreOperation?: string;
+  firestorePath?: string;
+  deviceId: string;
+  deviceLabel: string;
+  userAgent: string;
+  viewport: string;
+  appUrl: string;
+  activeTab?: string;
+  appRole?: AppRole;
+  isOnline: boolean;
+  occurrenceCount: number;
+  firstOccurredAt: string;
+  lastOccurredAt: string;
+  suggestedFix: string;
+  developerNote?: string;
+  resolvedAt?: string;
+  resolvedBy?: string;
+}
+

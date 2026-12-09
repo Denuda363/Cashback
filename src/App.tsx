@@ -58,6 +58,16 @@ import {
   AppBackupData
 } from './utils/storage';
 import {
+  loadStoredErrorLogs,
+  saveStoredErrorLogs,
+  subscribeErrorLogsChange,
+  setErrorLogCloudSink,
+  setErrorContextGetter,
+  installGlobalErrorListeners,
+  triggerDiagnosticTestError,
+  flushOfflineErrorLogsToCloud,
+} from './utils/errorLogger';
+import {
   getDeviceNotificationPermission,
   requestDeviceNotificationPermission,
   sendDeviceSystemNotification,
@@ -69,6 +79,8 @@ import {
   ActiveTab,
   ActivationCodeRecord,
   ActivationPackage,
+  AppErrorLog,
+  AppErrorStatus,
   AppRole,
   AppTheme,
   ClaimStatus,
@@ -131,6 +143,7 @@ import {
   subscribeFirestorePurchaseRequests,
   subscribeFirestoreActivationCodes,
   subscribeFirestoreActiveLicense,
+  subscribeFirestoreErrorLogs,
   ActiveLicenseCloudState,
   saveActiveLicenseToFirestore,
   clearActiveLicenseInFirestore,
@@ -142,6 +155,10 @@ import {
   saveCancelRequestToFirestore,
   saveNotificationToFirestore,
   saveDeveloperConfigToFirestore,
+  saveErrorLogToFirestore,
+  updateErrorLogInFirestore,
+  deleteErrorLogFromFirestore,
+  clearErrorLogsInFirestore,
   createPurchaseRequestInFirestore,
   approvePurchaseRequestAndIssueCode,
   rejectPurchaseRequestInFirestore,
@@ -211,6 +228,7 @@ export default function App() {
   const [activeLicense, setActiveLicense] = useState<RedeemedLicense | null>(() => loadActiveRedeemedLicense());
   const [purchaseRequests, setPurchaseRequests] = useState<PackagePurchaseRequest[]>(() => loadStoredPurchaseRequests());
   const [activationCodes, setActivationCodes] = useState<ActivationCodeRecord[]>(() => loadStoredActivationCodes());
+  const [errorLogs, setErrorLogs] = useState<AppErrorLog[]>(() => loadStoredErrorLogs());
   const [hasSyncedActivationCodes, setHasSyncedActivationCodes] = useState<boolean>(false);
   const [isDeveloperLoggedIn, setIsDeveloperLoggedIn] = useState<boolean>(() => loadDeveloperSessionActive());
   const [isDeveloperConsoleOpen, setIsDeveloperConsoleOpen] = useState<boolean>(() => loadDeveloperSessionActive());
@@ -239,6 +257,19 @@ export default function App() {
   useEffect(() => {
     deviceNotifEnabledRef.current = deviceNotifEnabled;
   }, [deviceNotifEnabled]);
+
+  useEffect(() => {
+    setErrorLogCloudSink((log) => saveErrorLogToFirestore(log));
+    const unsubLocalLogs = subscribeErrorLogsChange((updatedLogs) => {
+      setErrorLogs(updatedLogs);
+    });
+    const uninstallListeners = installGlobalErrorListeners();
+    return () => {
+      uninstallListeners();
+      unsubLocalLogs();
+      setErrorLogCloudSink(null);
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -653,9 +684,72 @@ export default function App() {
 
     void runConnectivityAndSeed();
 
+    const unsubErrorLogs = subscribeFirestoreErrorLogs((liveLogs, meta) => {
+      if (!isMounted) return;
+      const nowIso = new Date().toISOString();
+      const legacySimId = 'err_manual_test_13m8rjw';
+      let needsLegacySimResolve = false;
+
+      const normalizedLive = liveLogs.map((item) => {
+        if (item.id === legacySimId && item.status === 'open') {
+          needsLegacySimResolve = true;
+          return {
+            ...item,
+            status: 'resolved' as AppErrorStatus,
+            developerNote:
+              item.developerNote ||
+              'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
+            resolvedAt: nowIso,
+            resolvedBy: 'Sistem (Perbaikan Diagnostik)',
+          };
+        }
+        return item;
+      });
+
+      if (needsLegacySimResolve) {
+        void updateErrorLogInFirestore(legacySimId, {
+          status: 'resolved',
+          developerNote:
+            'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
+          resolvedAt: nowIso,
+          resolvedBy: 'Sistem (Perbaikan Diagnostik)',
+        }).catch(() => {});
+      }
+
+      const liveIds = new Set(normalizedLive.map((l) => l.id));
+      const nowMs = Date.now();
+      const localUnsynced = loadStoredErrorLogs()
+        .filter((localItem) => {
+          if (liveIds.has(localItem.id)) return false;
+          if (meta?.fromCache) return true;
+          const ageMs = nowMs - new Date(localItem.lastOccurredAt).getTime();
+          return !localItem.isOnline || (!Number.isNaN(ageMs) && ageMs >= 0 && ageMs < 10000);
+        })
+        .map((localItem) =>
+          localItem.id === legacySimId && localItem.status === 'open'
+            ? {
+                ...localItem,
+                status: 'resolved' as AppErrorStatus,
+                developerNote:
+                  localItem.developerNote ||
+                  'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
+                resolvedAt: nowIso,
+                resolvedBy: 'Sistem (Perbaikan Diagnostik)',
+              }
+            : localItem
+        );
+
+      const merged = [...localUnsynced, ...normalizedLive]
+        .sort((a, b) => (b.lastOccurredAt || '').localeCompare(a.lastOccurredAt || ''))
+        .slice(0, 150);
+      setErrorLogs(merged);
+      saveStoredErrorLogs(merged);
+    });
+
     const handleOnline = () => {
       setIsFirebaseConnected(true);
       void flushPendingNotifications();
+      void flushOfflineErrorLogsToCloud();
       void testFirestoreConnection().then((ok) => {
         if (isMounted) setIsFirebaseConnected(ok);
       });
@@ -678,6 +772,7 @@ export default function App() {
       unsubPurchaseRequests();
       unsubActiveLicense();
       unsubActivationCodes();
+      unsubErrorLogs();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -719,6 +814,16 @@ export default function App() {
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerMaster | null>(null);
   const [isSettingsPageOpen, setIsSettingsPageOpen] = useState(false);
+
+  useEffect(() => {
+    const resolvedTab =
+      isDeveloperLoggedIn && isDeveloperConsoleOpen
+        ? 'developer_console'
+        : isSettingsPageOpen
+          ? 'settings'
+          : activeTab;
+    setErrorContextGetter(() => ({ activeTab: resolvedTab, appRole }));
+  }, [activeTab, appRole, isDeveloperLoggedIn, isDeveloperConsoleOpen, isSettingsPageOpen]);
   const [receiptInvoice, setReceiptInvoice] = useState<Invoice | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -908,6 +1013,80 @@ export default function App() {
       console.warn('Gagal melepas lisensi dari cloud:', err);
     });
     showToast('Kode lisensi dilepas dari aplikasi.');
+  };
+
+  const handleUpdateErrorLog = async (
+    logId: string,
+    updates: { status: AppErrorStatus; developerNote: string }
+  ) => {
+    const devName = developerConfig.developerName || 'Denuda';
+    const nowIso = new Date().toISOString();
+    const resolvedFields =
+      updates.status === 'resolved'
+        ? { resolvedAt: nowIso, resolvedBy: devName }
+        : { resolvedAt: undefined, resolvedBy: undefined };
+
+    setErrorLogs((prev) => {
+      const next = prev.map((item) =>
+        item.id === logId
+          ? {
+              ...item,
+              status: updates.status,
+              developerNote: updates.developerNote,
+              ...resolvedFields,
+            }
+          : item
+      );
+      saveStoredErrorLogs(next);
+      return next;
+    });
+
+    await updateErrorLogInFirestore(logId, {
+      status: updates.status,
+      developerNote: updates.developerNote,
+      ...resolvedFields,
+    }).catch((err) => {
+      console.warn('Gagal sinkron status log error ke Cloud:', err);
+    });
+  };
+
+  const handleDeleteErrorLog = async (logId: string) => {
+    setErrorLogs((prev) => {
+      const next = prev.filter((item) => item.id !== logId);
+      saveStoredErrorLogs(next);
+      return next;
+    });
+    await deleteErrorLogFromFirestore(logId).catch((err) => {
+      console.warn('Gagal hapus log error dari Cloud:', err);
+    });
+    showToast('Log error dihapus.');
+  };
+
+  const handleClearErrorLogs = async (mode: 'resolved' | 'all') => {
+    const targetIds =
+      mode === 'resolved'
+        ? errorLogs.filter((l) => l.status === 'resolved').map((l) => l.id)
+        : errorLogs.map((l) => l.id);
+
+    setErrorLogs((prev) => {
+      const next = mode === 'resolved' ? prev.filter((l) => l.status !== 'resolved') : [];
+      saveStoredErrorLogs(next);
+      return next;
+    });
+
+    await clearErrorLogsInFirestore(targetIds).catch((err) => {
+      console.warn('Gagal membersihkan log error di Cloud:', err);
+    });
+    showToast(
+      mode === 'resolved'
+        ? 'Semua log error berstatus Teratasi berhasil dibersihkan.'
+        : 'Seluruh riwayat log error dikosongkan.'
+    );
+  };
+
+  const handleTriggerTestErrorLog = () => {
+    triggerDiagnosticTestError();
+    showToast('Simulasi uji log error berhasil direkam.');
   };
 
   const hasAnyPremiumOrPackage = useMemo(
@@ -2479,6 +2658,7 @@ export default function App() {
           developerConfig={developerConfig}
           purchaseRequests={purchaseRequests}
           activationCodes={activationCodes}
+          errorLogs={errorLogs}
           isSavingCloud={isSavingDevConfig}
           developerBypassLocks={developerBypassLocks}
           onToggleBypassLocks={setDeveloperBypassLocks}
@@ -2487,6 +2667,10 @@ export default function App() {
           onRejectPurchaseRequest={handleRejectPurchaseRequest}
           onIssueSingleUseCode={handleIssueSingleUseCode}
           onRevokeActivationCode={handleRevokeActivationCode}
+          onUpdateErrorLog={handleUpdateErrorLog}
+          onDeleteErrorLog={handleDeleteErrorLog}
+          onClearErrorLogs={handleClearErrorLogs}
+          onTriggerTestErrorLog={handleTriggerTestErrorLog}
           onReturnToApp={() => setIsDeveloperConsoleOpen(false)}
           onLogoutDeveloper={handleDeveloperLogout}
         />

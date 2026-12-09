@@ -28,10 +28,13 @@ import {
   Smartphone,
   Clock,
   Ban as BanIcon,
+  Bug,
 } from 'lucide-react';
 import {
   ActivationCodeRecord,
   ActivationPackage,
+  AppErrorLog,
+  AppErrorStatus,
   DeveloperConfig,
   FeatureCategory,
   FeatureSize,
@@ -47,13 +50,15 @@ import {
 import { formatRupiah } from '../utils/cashbackCalculator';
 import { DEFAULT_DEVELOPER_CONFIG } from '../utils/storage';
 import { ConfirmDialog } from './ConfirmDialog';
+import { DeveloperErrorLogPanel } from './DeveloperErrorLogPanel';
 
-type ConsoleSection = 'features' | 'packages' | 'orders' | 'account';
+type ConsoleSection = 'features' | 'packages' | 'orders' | 'errors' | 'account';
 
 interface DeveloperConsolePageProps {
   developerConfig: DeveloperConfig;
   purchaseRequests: PackagePurchaseRequest[];
   activationCodes: ActivationCodeRecord[];
+  errorLogs: AppErrorLog[];
   isSavingCloud?: boolean;
   developerBypassLocks: boolean;
   onToggleBypassLocks: (bypass: boolean) => void;
@@ -62,6 +67,13 @@ interface DeveloperConsolePageProps {
   onRejectPurchaseRequest: (request: PackagePurchaseRequest, developerNote?: string) => Promise<void>;
   onIssueSingleUseCode: (pkg: ActivationPackage, issuedToName?: string) => Promise<ActivationCodeRecord>;
   onRevokeActivationCode: (codeRecord: ActivationCodeRecord) => Promise<void>;
+  onUpdateErrorLog: (
+    logId: string,
+    updates: { status: AppErrorStatus; developerNote: string }
+  ) => Promise<void>;
+  onDeleteErrorLog: (logId: string) => Promise<void>;
+  onClearErrorLogs: (mode: 'resolved' | 'all') => Promise<void>;
+  onTriggerTestErrorLog: () => void;
   onReturnToApp: () => void;
   onLogoutDeveloper: () => void;
 }
@@ -77,6 +89,7 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
   developerConfig,
   purchaseRequests,
   activationCodes,
+  errorLogs,
   isSavingCloud = false,
   developerBypassLocks,
   onToggleBypassLocks,
@@ -85,6 +98,10 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
   onRejectPurchaseRequest,
   onIssueSingleUseCode,
   onRevokeActivationCode,
+  onUpdateErrorLog,
+  onDeleteErrorLog,
+  onClearErrorLogs,
+  onTriggerTestErrorLog,
   onReturnToApp,
   onLogoutDeveloper,
 }) => {
@@ -435,6 +452,11 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
     [purchaseRequests]
   );
 
+  const unresolvedErrorsCount = useMemo(
+    () => errorLogs.filter((l) => l.status !== 'resolved').length,
+    [errorLogs]
+  );
+
   const filteredOrders = useMemo(() => {
     if (orderStatusFilter === 'all') return purchaseRequests;
     return purchaseRequests.filter((r) => r.status === orderStatusFilter);
@@ -519,6 +541,7 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
     features: 'Kontrol Fitur (Kecil – Besar)',
     packages: 'Paket Aktivasi & Katalog',
     orders: 'Pesanan Pembelian & Kode 1x Pakai (ACC)',
+    errors: 'Log Error & Diagnosa Bug',
     account: 'Akun & Pengaturan Paywall',
   };
 
@@ -621,6 +644,35 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
               }`}
             >
               {pendingOrdersCount > 0 ? pendingOrdersCount : activationCodes.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSection('errors');
+              setIsMobileSidebarOpen(false);
+            }}
+            className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+              section === 'errors'
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Bug className={`w-4 h-4 shrink-0 ${section === 'errors' ? 'text-rose-400' : 'text-slate-500'}`} />
+              <span className="truncate">Log Error &amp; Bug</span>
+            </span>
+            <span
+              className={`font-mono tabular-nums text-[11px] ${
+                unresolvedErrorsCount > 0
+                  ? 'px-1.5 py-0.5 rounded-full bg-rose-600 text-white font-bold'
+                  : section === 'errors'
+                    ? 'text-emerald-300'
+                    : 'text-slate-400'
+              }`}
+            >
+              {unresolvedErrorsCount > 0 ? unresolvedErrorsCount : errorLogs.length}
             </span>
           </button>
 
@@ -1720,7 +1772,21 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
           )}
 
           {/* ===============================================================
-           * SECTION 3: DEVELOPER ACCOUNT, CREDENTIALS & PAYWALL SETTINGS
+           * SECTION 4: DEVELOPER ERROR & BUG DIAGNOSTIC LOGS
+           * =============================================================== */}
+          {section === 'errors' && (
+            <DeveloperErrorLogPanel
+              errorLogs={errorLogs}
+              developerName={developerConfig.developerName || 'Denuda'}
+              onUpdateErrorLog={onUpdateErrorLog}
+              onDeleteErrorLog={onDeleteErrorLog}
+              onClearErrorLogs={onClearErrorLogs}
+              onTriggerTestErrorLog={onTriggerTestErrorLog}
+            />
+          )}
+
+          {/* ===============================================================
+           * SECTION 5: DEVELOPER ACCOUNT, CREDENTIALS & PAYWALL SETTINGS
            * =============================================================== */}
           {section === 'account' && (
             <div className="space-y-5">

@@ -262,6 +262,40 @@
         "createdBy": { "type": "string" }
       },
       "required": ["id", "code", "packageId", "packageName", "status", "createdAt"]
+    },
+    "AppErrorLog": {
+      "title": "AppErrorLog",
+      "description": "Log error & bug terstruktur lintas perangkat beserta stack trace, konteks halaman, dan panduan penanggulangan untuk Mode Developer",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "fingerprint": { "type": "string" },
+        "severity": { "type": "string", "enum": ["critical", "error", "warning"] },
+        "source": { "type": "string", "enum": ["runtime_error", "unhandled_rejection", "react_boundary", "firestore", "console_error", "network", "manual_test"] },
+        "status": { "type": "string", "enum": ["open", "investigating", "resolved"] },
+        "errorName": { "type": "string" },
+        "message": { "type": "string" },
+        "stack": { "type": "string" },
+        "componentStack": { "type": "string" },
+        "firestoreOperation": { "type": "string" },
+        "firestorePath": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "deviceLabel": { "type": "string" },
+        "userAgent": { "type": "string" },
+        "viewport": { "type": "string" },
+        "appUrl": { "type": "string" },
+        "activeTab": { "type": "string" },
+        "appRole": { "type": "string" },
+        "isOnline": { "type": "boolean" },
+        "occurrenceCount": { "type": "number" },
+        "firstOccurredAt": { "type": "string" },
+        "lastOccurredAt": { "type": "string" },
+        "suggestedFix": { "type": "string" },
+        "developerNote": { "type": "string" },
+        "resolvedAt": { "type": "string" },
+        "resolvedBy": { "type": "string" }
+      },
+      "required": ["id", "fingerprint", "severity", "source", "status", "errorName", "message", "deviceId", "deviceLabel", "occurrenceCount", "firstOccurredAt", "lastOccurredAt", "suggestedFix"]
     }
   },
   "firestore": {
@@ -300,6 +334,10 @@
     "/activation_codes/{codeId}": {
       "schema": { "$ref": "#/entities/ActivationCodeRecord" },
       "description": "Registri kode akses unik 1 kali klaim yang mengaktifkan lisensi aplikasi secara global di semua perangkat"
+    },
+    "/error_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AppErrorLog" },
+      "description": "Koleksi log error & diagnosa bug terpusat untuk Console Developer"
     }
   }
 }

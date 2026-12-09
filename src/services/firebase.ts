@@ -19,12 +19,18 @@ import {
   onSnapshot, 
   getDocFromServer,
   writeBatch,
-  runTransaction
+  runTransaction,
+  query,
+  orderBy,
+  limit,
+  deleteField
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   ActivationCodeRecord,
   ActivationPackage,
+  AppErrorLog,
+  AppErrorStatus,
   CashbackSettings,
   CustomerMaster,
   DeveloperConfig,
@@ -35,6 +41,7 @@ import {
   TransactionNotification,
 } from '../types/cashback';
 import { DEFAULT_DEVELOPER_CONFIG, mergeDeveloperConfig } from '../utils/storage';
+import { reportCapturedError } from '../utils/errorLogger';
 
 // Export Project & Database Identifiers
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
@@ -126,6 +133,16 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
+  if (!path || !path.startsWith('error_logs')) {
+    reportCapturedError({
+      source: 'firestore',
+      severity: 'error',
+      error,
+      errorNameOverride: `FirestoreError (${operationType})`,
+      firestoreOperation: operationType,
+      firestorePath: path,
+    });
+  }
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -141,6 +158,7 @@ export const NOTIFICATIONS_COLLECTION = 'notifications';
 export const DEVELOPER_COLLECTION = 'developer';
 export const PURCHASE_REQUESTS_COLLECTION = 'package_purchase_requests';
 export const ACTIVATION_CODES_COLLECTION = 'activation_codes';
+export const ERROR_LOGS_COLLECTION = 'error_logs';
 export const MAIN_SETTINGS_DOC_ID = 'current_settings';
 export const SYSTEM_INFO_DOC_ID = 'database_info';
 export const DEVELOPER_CONFIG_DOC_ID = 'config';
@@ -264,6 +282,7 @@ export async function ensureFirestoreTablesExist(
             DEVELOPER_COLLECTION,
             PURCHASE_REQUESTS_COLLECTION,
             ACTIVATION_CODES_COLLECTION,
+            ERROR_LOGS_COLLECTION,
           ],
         }));
         seededTables.push('system');
@@ -1291,3 +1310,119 @@ export async function restoreBackupToFirestore(
     handleFirestoreError(error, OperationType.WRITE, 'restore_backup');
   }
 }
+
+// -------------------------------------------------------------
+// Firestore Database Operations: Developer Error & Bug Logs
+// -------------------------------------------------------------
+export function subscribeFirestoreErrorLogs(
+  onData: (
+    logs: AppErrorLog[],
+    meta?: { fromCache: boolean; hasPendingWrites: boolean }
+  ) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const logsQuery = query(
+    collection(db, ERROR_LOGS_COLLECTION),
+    orderBy('lastOccurredAt', 'desc'),
+    limit(150)
+  );
+
+  return onSnapshot(
+    logsQuery,
+    (snapshot) => {
+      const items: AppErrorLog[] = [];
+      snapshot.forEach((d) => {
+        items.push({
+          id: d.id,
+          ...(d.data() as Omit<AppErrorLog, 'id'>),
+        } as AppErrorLog);
+      });
+      items.sort((a, b) => (b.lastOccurredAt || '').localeCompare(a.lastOccurredAt || ''));
+      onData(items, {
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites,
+      });
+    },
+    (error) => {
+      console.warn('[error_logs] onSnapshot warning:', error);
+      if (onError) {
+        onError(error instanceof Error ? error : new Error(String(error)));
+      }
+    }
+  );
+}
+
+export async function saveErrorLogToFirestore(log: AppErrorLog): Promise<void> {
+  const docRef = doc(db, ERROR_LOGS_COLLECTION, log.id);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(docRef);
+      if (!snap.exists()) {
+        tx.set(docRef, sanitizeForFirestore(log));
+        return;
+      }
+
+      const prev = snap.data() as Partial<AppErrorLog>;
+      const nextStatus: AppErrorStatus =
+        prev.status === 'investigating' ? 'investigating' : 'open';
+
+      tx.set(
+        docRef,
+        sanitizeForFirestore({
+          ...prev,
+          ...log,
+          firstOccurredAt: prev.firstOccurredAt || log.firstOccurredAt,
+          occurrenceCount: Math.max((prev.occurrenceCount || 0) + 1, log.occurrenceCount || 1),
+          status: nextStatus,
+          developerNote: prev.developerNote || log.developerNote,
+          resolvedAt: undefined,
+          resolvedBy: undefined,
+        })
+      );
+    });
+  } catch (err) {
+    // Fallback without throwing or triggering handleFirestoreError loop
+    console.warn('[error_logs] gagal kirim ke Cloud:', err);
+  }
+}
+
+export async function updateErrorLogInFirestore(
+  logId: string,
+  updates: {
+    status?: AppErrorStatus;
+    developerNote?: string;
+    resolvedAt?: string;
+    resolvedBy?: string;
+  }
+): Promise<void> {
+  const docRef = doc(db, ERROR_LOGS_COLLECTION, logId);
+  const payload: Record<string, unknown> = {};
+  if (updates.status !== undefined) payload.status = updates.status;
+  if (updates.developerNote !== undefined) payload.developerNote = updates.developerNote;
+  if ('resolvedAt' in updates) {
+    payload.resolvedAt = updates.resolvedAt ?? deleteField();
+  }
+  if ('resolvedBy' in updates) {
+    payload.resolvedBy = updates.resolvedBy ?? deleteField();
+  }
+  await setDoc(docRef, payload, { merge: true });
+}
+
+export async function deleteErrorLogFromFirestore(logId: string): Promise<void> {
+  const docRef = doc(db, ERROR_LOGS_COLLECTION, logId);
+  await deleteDoc(docRef);
+}
+
+export async function clearErrorLogsInFirestore(logIds: string[]): Promise<void> {
+  if (!logIds || logIds.length === 0) return;
+  const BATCH_SIZE = 400;
+  for (let i = 0; i < logIds.length; i += BATCH_SIZE) {
+    const slice = logIds.slice(i, i + BATCH_SIZE);
+    const batch = writeBatch(db);
+    slice.forEach((id) => {
+      batch.delete(doc(db, ERROR_LOGS_COLLECTION, id));
+    });
+    await batch.commit();
+  }
+}
+
