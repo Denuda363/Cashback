@@ -17,7 +17,6 @@ import {
   RefreshCw,
   ArrowDownToLine,
   Shuffle,
-  Users,
 } from 'lucide-react';
 import {
   CashbackSettings,
@@ -149,6 +148,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     useState<CustomerBenefitType>('cashback_parcel');
   const [batchDefaultStatus, setBatchDefaultStatus] = useState<ClaimStatus>('pending');
   const [batchGroups, setBatchGroups] = useState<BatchCustomerGroup[]>([]);
+  const [activeGroupId, setActiveGroupId] = useState<string>('');
   const [openGroupDropdownId, setOpenGroupDropdownId] = useState<string | null>(null);
   const [isSavingBatch, setIsSavingBatch] = useState(false);
 
@@ -361,9 +361,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       setBatchDefaultBenefit('cashback_parcel');
       setBatchDefaultStatus('pending');
       setOpenGroupDropdownId(null);
-      setBatchGroups([
-        createCustomerGroup(today, 'cashback_parcel', 'pending', [], 3),
-      ]);
+      const initialGroup = createCustomerGroup(today, 'cashback_parcel', 'pending', [], 3);
+      setBatchGroups([initialGroup]);
+      setActiveGroupId(initialGroup.groupId);
     }
     setIsQuickAddingCustomer(false);
     setQuickCustomerCity('');
@@ -550,16 +550,32 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   };
 
   const handleAddCustomerGroup = () => {
-    setBatchGroups((prev) => [
-      ...prev,
-      createCustomerGroup(batchDefaultDate, batchDefaultBenefit, batchDefaultStatus, prev, 2),
-    ]);
+    setError(null);
+    setOpenGroupDropdownId(null);
+    setBatchGroups((prev) => {
+      const nextGroup = createCustomerGroup(
+        batchDefaultDate,
+        batchDefaultBenefit,
+        batchDefaultStatus,
+        prev,
+        2
+      );
+      setActiveGroupId(nextGroup.groupId);
+      return [...prev, nextGroup];
+    });
   };
 
   const handleRemoveCustomerGroup = (groupId: string) => {
     setBatchGroups((prev) => {
       if (prev.length <= 1) return prev;
-      return prev.filter((g) => g.groupId !== groupId);
+      const removeIdx = prev.findIndex((g) => g.groupId === groupId);
+      const remaining = prev.filter((g) => g.groupId !== groupId);
+      setActiveGroupId((currActive) => {
+        if (currActive !== groupId) return currActive;
+        const fallbackIdx = Math.max(0, Math.min(removeIdx, remaining.length - 1));
+        return remaining[fallbackIdx]?.groupId || '';
+      });
+      return remaining;
     });
   };
 
@@ -654,6 +670,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
 
       const activeRowsInGroup = grp.rows.filter((r) => !isRowUntouched(r));
       if (activeRowsInGroup.length === 0) {
+        setActiveGroupId(grp.groupId);
         setError(
           `${grpLabel}: Isi minimal 1 baris faktur dengan total belanja lebih dari Rp 0.`
         );
@@ -661,10 +678,12 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       }
 
       if (!grp.customerName.trim()) {
+        setActiveGroupId(grp.groupId);
         setError(`${grpLabel}: Nama konsumen wajib diisi.`);
         return;
       }
       if (!grp.customerPhone.trim()) {
+        setActiveGroupId(grp.groupId);
         setError(`${grpLabel}: Nomor WhatsApp / HP wajib diisi.`);
         return;
       }
@@ -675,11 +694,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         const rowLocation = `${grpLabel} · Faktur #${rIdx + 1}`;
 
         if (!r.invoiceNumber.trim()) {
+          setActiveGroupId(grp.groupId);
           setError(`${rowLocation}: Nomor faktur tidak boleh kosong.`);
           return;
         }
         const upperNo = r.invoiceNumber.trim().toUpperCase();
         if (seenNumbers.has(upperNo)) {
+          setActiveGroupId(grp.groupId);
           setError(
             `Nomor faktur "${r.invoiceNumber.trim()}" duplikat pada ${seenNumbers.get(upperNo)} dan ${rowLocation}.`
           );
@@ -688,10 +709,12 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         seenNumbers.set(upperNo, rowLocation);
 
         if (!r.date) {
+          setActiveGroupId(grp.groupId);
           setError(`${rowLocation}: Tanggal faktur wajib diisi.`);
           return;
         }
         if (r.purchaseAmount <= 0) {
+          setActiveGroupId(grp.groupId);
           setError(`${rowLocation}: Nilai total belanja harus lebih besar dari Rp 0.`);
           return;
         }
@@ -774,7 +797,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               </h2>
               <p className="text-[11px] text-slate-500 truncate">
                 {entryMode === 'batch' && !editingInvoice
-                  ? 'Isi nama konsumen cukup sekali per form — buat form baru jika konsumen berbeda'
+                  ? 'Isi nama konsumen cukup sekali per tab — tambah tab ke samping jika konsumen berbeda'
                   : 'Lengkapi identitas faktur, data konsumen, dan nominal transaksi'}
               </p>
             </div>
@@ -1443,40 +1466,124 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 </div>
               </div>
 
-              {/* Customer Groups List */}
-              <div className="space-y-4">
-                {batchGroups.map((group, gIdx) => {
-                  const groupFilledRows = group.rows.filter((r) => !isRowUntouched(r));
-                  const groupTotalPurchase = groupFilledRows.reduce(
-                    (sum, r) => sum + r.purchaseAmount,
-                    0
+              {/* Horizontal Customer Tabs + Active Customer Group Form */}
+              {(() => {
+                const resolvedActiveIdx = Math.max(
+                  0,
+                  batchGroups.findIndex((g) => g.groupId === activeGroupId)
+                );
+                const group = batchGroups[resolvedActiveIdx];
+                if (!group) return null;
+                const gIdx = resolvedActiveIdx;
+
+                const groupFilledRows = group.rows.filter((r) => !isRowUntouched(r));
+                const groupTotalPurchase = groupFilledRows.reduce(
+                  (sum, r) => sum + r.purchaseAmount,
+                  0
+                );
+                const groupTotalCashback = groupFilledRows.reduce((sum, r) => {
+                  const c = calculateCashback(
+                    r.purchaseAmount,
+                    settings,
+                    r.isCustomRate ? r.customRate : undefined
                   );
-                  const groupTotalCashback = groupFilledRows.reduce((sum, r) => {
-                    const c = calculateCashback(
-                      r.purchaseAmount,
-                      settings,
-                      r.isCustomRate ? r.customRate : undefined
-                    );
-                    return sum + (r.benefitType === 'parcel_only' ? 0 : c.cashbackAmount);
-                  }, 0);
+                  return sum + (r.benefitType === 'parcel_only' ? 0 : c.cashbackAmount);
+                }, 0);
 
-                  const suggestions =
-                    openGroupDropdownId === group.groupId
-                      ? filterCustomersByQuery(
-                          group.selectedMasterCustomer
-                            ? group.customerSearchQuery
-                            : group.customerName,
-                          8
-                        )
-                      : [];
+                const suggestions =
+                  openGroupDropdownId === group.groupId
+                    ? filterCustomersByQuery(
+                        group.selectedMasterCustomer
+                          ? group.customerSearchQuery
+                          : group.customerName,
+                        8
+                      )
+                    : [];
 
-                  return (
+                return (
+                  <div className="space-y-0">
+                    {/* Horizontal Customer Tab Strip */}
+                    <div
+                      className="flex items-end gap-1.5 overflow-x-auto pb-0 px-0.5"
+                      role="tablist"
+                      aria-label="Tab form konsumen"
+                    >
+                      {batchGroups.map((tabGrp, tabIdx) => {
+                        const isActiveTab = tabGrp.groupId === group.groupId;
+                        const tabLabel =
+                          (
+                            tabGrp.selectedMasterCustomer?.name ||
+                            tabGrp.customerName
+                          ).trim() || `Form Konsumen #${tabIdx + 1}`;
+                        const tabFilledCount = tabGrp.rows.filter(
+                          (r) => !isRowUntouched(r)
+                        ).length;
+
+                        return (
+                          <div
+                            key={tabGrp.groupId}
+                            className={`inline-flex items-center shrink-0 rounded-t-xl border transition-colors ${
+                              isActiveTab
+                                ? 'bg-white border-slate-200 border-b-white text-slate-900 -mb-px z-10 shadow-2xs'
+                                : 'bg-slate-100/80 border-transparent border-b-slate-200 text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={isActiveTab}
+                              onClick={() => {
+                                setActiveGroupId(tabGrp.groupId);
+                                setOpenGroupDropdownId(null);
+                              }}
+                              className="px-3 py-2 text-[11px] font-bold flex items-center gap-1.5 max-w-[200px] whitespace-nowrap focus:outline-hidden focus-visible:ring-2 focus-visible:ring-slate-900/20 rounded-tl-xl"
+                              title={tabLabel}
+                            >
+                              <span className="truncate">{tabLabel}</span>
+                              {tabFilledCount > 0 && (
+                                <span
+                                  className={`font-mono tabular-nums text-[10px] font-semibold ${
+                                    isActiveTab ? 'text-emerald-700' : 'text-slate-400'
+                                  }`}
+                                >
+                                  ({tabFilledCount})
+                                </span>
+                              )}
+                            </button>
+
+                            {batchGroups.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveCustomerGroup(tabGrp.groupId)}
+                                className="pr-2 pl-0.5 py-2 text-slate-400 hover:text-rose-600 transition-colors shrink-0"
+                                title={`Tutup tab ${tabLabel}`}
+                                aria-label={`Hapus ${tabLabel}`}
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        onClick={handleAddCustomerGroup}
+                        className="mb-1 ml-1 px-3 py-1.5 rounded-lg border border-dashed border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 text-slate-700 hover:text-slate-900 text-[11px] font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                        title="Buat tab baru untuk konsumen berbeda"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Konsumen Berbeda</span>
+                      </button>
+                    </div>
+
+                    {/* Active Customer Form Card */}
                     <section
                       key={group.groupId}
-                      className="bg-white border border-slate-200 rounded-xl overflow-visible"
+                      className="bg-white border border-slate-200 rounded-b-xl rounded-tr-xl overflow-visible"
                     >
                       {/* Group Customer Header */}
-                      <div className="p-3.5 sm:p-4 border-b border-slate-200 bg-slate-50/70 rounded-t-xl space-y-3">
+                      <div className="p-3.5 sm:p-4 border-b border-slate-200 bg-slate-50/70 rounded-tr-xl space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
                             {(() => {
@@ -1959,21 +2066,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                         )}
                       </div>
                     </section>
-                  );
-                })}
-              </div>
-
-              {/* Add Different Customer Form CTA */}
-              <div className="flex justify-center pt-1">
-                <button
-                  type="button"
-                  onClick={handleAddCustomerGroup}
-                  className="w-full sm:w-auto px-5 py-2.5 rounded-xl border border-dashed border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 text-slate-800 text-xs font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
-                >
-                  <Users className="w-4 h-4 text-emerald-600" />
-                  <span>+ Buat Form Konsumen Berbeda</span>
-                </button>
-              </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Batch Summary & Submit Footer */}
