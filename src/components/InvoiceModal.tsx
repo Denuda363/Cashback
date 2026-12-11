@@ -17,7 +17,7 @@ import {
   RefreshCw,
   ArrowDownToLine,
   Shuffle,
-  FileText,
+  Users,
 } from 'lucide-react';
 import {
   CashbackSettings,
@@ -54,11 +54,6 @@ interface BatchInvoiceRow {
   rowId: string;
   invoiceNumber: string;
   date: string;
-  selectedMasterCustomer: CustomerMaster | null;
-  customerName: string;
-  customerPhone: string;
-  customerEmail: string;
-  category: string;
   itemsDescription: string;
   purchaseAmount: number;
   purchaseAmountInput: string;
@@ -68,6 +63,17 @@ interface BatchInvoiceRow {
   claimStatus: ClaimStatus;
   disbursedDate: string;
   notes: string;
+}
+
+interface BatchCustomerGroup {
+  groupId: string;
+  selectedMasterCustomer: CustomerMaster | null;
+  customerSearchQuery: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
+  category: string;
+  rows: BatchInvoiceRow[];
 }
 
 function generateSequentialInvoiceNumber(
@@ -137,33 +143,22 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const [isQuickAddingCustomer, setIsQuickAddingCustomer] = useState(false);
   const [quickCustomerCity, setQuickCustomerCity] = useState('');
 
-  // Batch-mode states
+  // Batch-mode grouped states (1 consumer header per form + N invoice rows inside, plus "+ Form Konsumen Baru")
   const [batchDefaultDate, setBatchDefaultDate] = useState<string>(() => getTodayLocalYmd());
   const [batchDefaultBenefit, setBatchDefaultBenefit] =
     useState<CustomerBenefitType>('cashback_parcel');
   const [batchDefaultStatus, setBatchDefaultStatus] = useState<ClaimStatus>('pending');
-  const [batchDefaultCustomer, setBatchDefaultCustomer] = useState<CustomerMaster | null>(null);
-  const [batchCustSearch, setBatchCustSearch] = useState('');
-  const [isBatchCustDropdownOpen, setIsBatchCustDropdownOpen] = useState(false);
-  const [batchRows, setBatchRows] = useState<BatchInvoiceRow[]>([]);
-  const [activeRowSearchId, setActiveRowSearchId] = useState<string | null>(null);
-  const [showBatchNotesColumn, setShowBatchNotesColumn] = useState(false);
+  const [batchGroups, setBatchGroups] = useState<BatchCustomerGroup[]>([]);
+  const [openGroupDropdownId, setOpenGroupDropdownId] = useState<string | null>(null);
   const [isSavingBatch, setIsSavingBatch] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
-  const batchDefaultCustRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (searchContainerRef.current && !searchContainerRef.current.contains(event.target as Node)) {
         setIsSearchDropdownOpen(false);
-      }
-      if (
-        batchDefaultCustRef.current &&
-        !batchDefaultCustRef.current.contains(event.target as Node)
-      ) {
-        setIsBatchCustDropdownOpen(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -193,11 +188,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     [customerSearchQuery, masterCustomers]
   );
 
-  const batchDefaultCustResults = useMemo(
-    () => filterCustomersByQuery(batchCustSearch, 8),
-    [batchCustSearch, masterCustomers]
-  );
-
   const generateInvoiceNumber = () => {
     const now = new Date();
     const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
@@ -205,39 +195,39 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     return `INV-${datePart}-${randomPart}`;
   };
 
-  const createEmptyBatchRows = (
-    count: number,
-    baseDate: string,
-    defaultCust: CustomerMaster | null,
-    defaultBenefit: CustomerBenefitType,
-    defaultStatus: ClaimStatus,
-    currentRows: BatchInvoiceRow[]
-  ): BatchInvoiceRow[] => {
+  const collectTakenInvoiceNumbers = (groups: BatchCustomerGroup[]) => {
     const taken = new Set<string>(
       existingInvoices.map((inv) => (inv.invoiceNumber || '').trim().toUpperCase())
     );
-    currentRows.forEach((r) => {
-      if (r.invoiceNumber.trim()) {
-        taken.add(r.invoiceNumber.trim().toUpperCase());
+    for (const g of groups) {
+      for (const r of g.rows) {
+        if (r.invoiceNumber.trim()) {
+          taken.add(r.invoiceNumber.trim().toUpperCase());
+        }
       }
-    });
+    }
+    return taken;
+  };
 
-    const created: BatchInvoiceRow[] = [];
+  const createBatchRows = (
+    count: number,
+    baseDate: string,
+    defaultBenefit: CustomerBenefitType,
+    defaultStatus: ClaimStatus,
+    taken: Set<string>,
+    seedOffset = 0
+  ): BatchInvoiceRow[] => {
+    const rows: BatchInvoiceRow[] = [];
     for (let i = 0; i < count; i++) {
       const invNo = generateSequentialInvoiceNumber(
         baseDate,
         taken,
-        currentRows.length + i + 1
+        seedOffset + i + 1
       );
-      created.push({
-        rowId: `row-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+      rows.push({
+        rowId: `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${i}`,
         invoiceNumber: invNo,
         date: baseDate,
-        selectedMasterCustomer: defaultCust,
-        customerName: defaultCust?.name || '',
-        customerPhone: defaultCust?.phone || '',
-        customerEmail: defaultCust?.email || '',
-        category: 'Elektronik & Gadget',
         itemsDescription: '',
         purchaseAmount: 0,
         purchaseAmountInput: '',
@@ -249,7 +239,35 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         notes: '',
       });
     }
-    return created;
+    return rows;
+  };
+
+  const createCustomerGroup = (
+    baseDate: string,
+    defaultBenefit: CustomerBenefitType,
+    defaultStatus: ClaimStatus,
+    existingGroups: BatchCustomerGroup[],
+    initialRowCount = 3
+  ): BatchCustomerGroup => {
+    const taken = collectTakenInvoiceNumbers(existingGroups);
+    const totalExistingRows = existingGroups.reduce((s, g) => s + g.rows.length, 0);
+    return {
+      groupId: `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      selectedMasterCustomer: null,
+      customerSearchQuery: '',
+      customerName: '',
+      customerPhone: '',
+      customerEmail: '',
+      category: 'Elektronik & Gadget',
+      rows: createBatchRows(
+        initialRowCount,
+        baseDate,
+        defaultBenefit,
+        defaultStatus,
+        taken,
+        totalExistingRows
+      ),
+    };
   };
 
   const initializedSessionRef = useRef<string>('');
@@ -342,14 +360,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       setBatchDefaultDate(today);
       setBatchDefaultBenefit('cashback_parcel');
       setBatchDefaultStatus('pending');
-      setBatchDefaultCustomer(null);
-      setBatchCustSearch('');
-      setIsBatchCustDropdownOpen(false);
-      setActiveRowSearchId(null);
-      setShowBatchNotesColumn(false);
-      setBatchRows(
-        createEmptyBatchRows(3, today, null, 'cashback_parcel', 'pending', [])
-      );
+      setOpenGroupDropdownId(null);
+      setBatchGroups([
+        createCustomerGroup(today, 'cashback_parcel', 'pending', [], 3),
+      ]);
     }
     setIsQuickAddingCustomer(false);
     setQuickCustomerCity('');
@@ -410,42 +424,49 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   }, [purchaseAmount, settings, isCustomRate, customRate]);
 
   const isRowUntouched = (row: BatchInvoiceRow) =>
-    !row.customerName.trim() &&
-    !row.customerPhone.trim() &&
-    !row.itemsDescription.trim() &&
-    !row.notes.trim() &&
-    row.purchaseAmount <= 0;
+    !row.itemsDescription.trim() && !row.notes.trim() && row.purchaseAmount <= 0;
+
+  const isGroupUntouched = (group: BatchCustomerGroup) =>
+    !group.customerName.trim() &&
+    !group.customerPhone.trim() &&
+    group.rows.every((r) => isRowUntouched(r));
 
   const batchSummary = useMemo(() => {
+    let customerCount = 0;
     let filledCount = 0;
     let totalPurchase = 0;
     let totalCashback = 0;
     let parcelCount = 0;
 
-    for (const row of batchRows) {
-      if (isRowUntouched(row)) continue;
-      filledCount += 1;
-      totalPurchase += row.purchaseAmount;
-      const calc = calculateCashback(
-        row.purchaseAmount,
-        settings,
-        row.isCustomRate ? row.customRate : undefined
-      );
-      const cb = row.benefitType === 'parcel_only' ? 0 : calc.cashbackAmount;
-      totalCashback += cb;
-      if (row.benefitType === 'cashback_parcel' || row.benefitType === 'parcel_only') {
-        parcelCount += 1;
+    for (const group of batchGroups) {
+      const groupFilledRows = group.rows.filter((r) => !isRowUntouched(r));
+      if (groupFilledRows.length > 0 || group.customerName.trim()) {
+        customerCount += 1;
+      }
+      for (const row of groupFilledRows) {
+        filledCount += 1;
+        totalPurchase += row.purchaseAmount;
+        const calc = calculateCashback(
+          row.purchaseAmount,
+          settings,
+          row.isCustomRate ? row.customRate : undefined
+        );
+        const cb = row.benefitType === 'parcel_only' ? 0 : calc.cashbackAmount;
+        totalCashback += cb;
+        if (row.benefitType === 'cashback_parcel' || row.benefitType === 'parcel_only') {
+          parcelCount += 1;
+        }
       }
     }
 
     return {
-      totalRows: batchRows.length,
+      customerCount,
       filledCount,
       totalPurchase,
       totalCashback,
       parcelCount,
     };
-  }, [batchRows, settings]);
+  }, [batchGroups, settings]);
 
   if (!isOpen) return null;
 
@@ -509,174 +530,202 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     onClose();
   };
 
-  const updateBatchRow = (rowId: string, updater: (prev: BatchInvoiceRow) => BatchInvoiceRow) => {
-    setBatchRows((prev) => prev.map((r) => (r.rowId === rowId ? updater(r) : r)));
+  // Batch group & row mutations
+  const updateGroup = (
+    groupId: string,
+    updater: (prev: BatchCustomerGroup) => BatchCustomerGroup
+  ) => {
+    setBatchGroups((prev) => prev.map((g) => (g.groupId === groupId ? updater(g) : g)));
   };
 
-  const handleAddBatchRows = (count: number) => {
-    setBatchRows((prev) => [
-      ...prev,
-      ...createEmptyBatchRows(
-        count,
-        batchDefaultDate,
-        batchDefaultCustomer,
-        batchDefaultBenefit,
-        batchDefaultStatus,
-        prev
-      ),
-    ]);
-  };
-
-  const handleDuplicateBatchRow = (row: BatchInvoiceRow) => {
-    const taken = new Set<string>(
-      existingInvoices.map((inv) => (inv.invoiceNumber || '').trim().toUpperCase())
-    );
-    batchRows.forEach((r) => {
-      if (r.invoiceNumber.trim()) taken.add(r.invoiceNumber.trim().toUpperCase());
-    });
-    const nextInvNo = generateSequentialInvoiceNumber(
-      row.date || batchDefaultDate,
-      taken,
-      batchRows.length + 1
-    );
-    const copyRow: BatchInvoiceRow = {
-      ...row,
-      rowId: `row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      invoiceNumber: nextInvNo,
-    };
-    setBatchRows((prev) => {
-      const idx = prev.findIndex((r) => r.rowId === row.rowId);
-      if (idx === -1) return [...prev, copyRow];
-      return [...prev.slice(0, idx + 1), copyRow, ...prev.slice(idx + 1)];
-    });
-  };
-
-  const handleRemoveBatchRow = (rowId: string) => {
-    setBatchRows((prev) => {
-      if (prev.length <= 1) return prev;
-      return prev.filter((r) => r.rowId !== rowId);
-    });
-  };
-
-  const handleCopyCustomerFromAbove = (rowIndex: number) => {
-    if (rowIndex <= 0) return;
-    const prevRow = batchRows[rowIndex - 1];
-    const targetRow = batchRows[rowIndex];
-    if (!prevRow || !targetRow) return;
-    updateBatchRow(targetRow.rowId, (r) => ({
-      ...r,
-      selectedMasterCustomer: prevRow.selectedMasterCustomer,
-      customerName: prevRow.customerName,
-      customerPhone: prevRow.customerPhone,
-      customerEmail: prevRow.customerEmail,
+  const updateGroupRow = (
+    groupId: string,
+    rowId: string,
+    updater: (prev: BatchInvoiceRow) => BatchInvoiceRow
+  ) => {
+    updateGroup(groupId, (g) => ({
+      ...g,
+      rows: g.rows.map((r) => (r.rowId === rowId ? updater(r) : r)),
     }));
   };
 
-  const handleApplyBatchDefaultsToAll = () => {
-    setBatchRows((prev) =>
-      prev.map((r) => ({
-        ...r,
-        date: batchDefaultDate,
-        benefitType: batchDefaultBenefit,
-        claimStatus: batchDefaultStatus,
-        disbursedDate:
-          batchDefaultStatus === 'disbursed' ? r.disbursedDate || batchDefaultDate : '',
-        ...(batchDefaultCustomer
-          ? {
-              selectedMasterCustomer: batchDefaultCustomer,
-              customerName: batchDefaultCustomer.name,
-              customerPhone: batchDefaultCustomer.phone,
-              customerEmail: batchDefaultCustomer.email || '',
-            }
-          : {}),
-      }))
-    );
+  const handleAddCustomerGroup = () => {
+    setBatchGroups((prev) => [
+      ...prev,
+      createCustomerGroup(batchDefaultDate, batchDefaultBenefit, batchDefaultStatus, prev, 2),
+    ]);
   };
 
-  const handleClearBlankBatchRows = () => {
-    setBatchRows((prev) => {
-      const nonEmpty = prev.filter((r) => !isRowUntouched(r));
-      return nonEmpty.length > 0 ? nonEmpty : prev.slice(0, 1);
+  const handleRemoveCustomerGroup = (groupId: string) => {
+    setBatchGroups((prev) => {
+      if (prev.length <= 1) return prev;
+      return prev.filter((g) => g.groupId !== groupId);
     });
+  };
+
+  const handleAddRowsToGroup = (groupId: string, count: number) => {
+    setBatchGroups((prev) => {
+      const taken = collectTakenInvoiceNumbers(prev);
+      const totalExistingRows = prev.reduce((s, g) => s + g.rows.length, 0);
+      return prev.map((g) => {
+        if (g.groupId !== groupId) return g;
+        const added = createBatchRows(
+          count,
+          batchDefaultDate,
+          batchDefaultBenefit,
+          batchDefaultStatus,
+          taken,
+          totalExistingRows
+        );
+        return { ...g, rows: [...g.rows, ...added] };
+      });
+    });
+  };
+
+  const handleDuplicateRowInGroup = (groupId: string, row: BatchInvoiceRow) => {
+    setBatchGroups((prev) => {
+      const taken = collectTakenInvoiceNumbers(prev);
+      const totalExistingRows = prev.reduce((s, g) => s + g.rows.length, 0);
+      const nextInvNo = generateSequentialInvoiceNumber(
+        row.date || batchDefaultDate,
+        taken,
+        totalExistingRows + 1
+      );
+      const copyRow: BatchInvoiceRow = {
+        ...row,
+        rowId: `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        invoiceNumber: nextInvNo,
+      };
+      return prev.map((g) => {
+        if (g.groupId !== groupId) return g;
+        const idx = g.rows.findIndex((r) => r.rowId === row.rowId);
+        if (idx === -1) return { ...g, rows: [...g.rows, copyRow] };
+        return {
+          ...g,
+          rows: [...g.rows.slice(0, idx + 1), copyRow, ...g.rows.slice(idx + 1)],
+        };
+      });
+    });
+  };
+
+  const handleRemoveRowInGroup = (groupId: string, rowId: string) => {
+    updateGroup(groupId, (g) => {
+      if (g.rows.length <= 1) return g;
+      return { ...g, rows: g.rows.filter((r) => r.rowId !== rowId) };
+    });
+  };
+
+  const handleApplyBatchDefaultsToAll = () => {
+    setBatchGroups((prev) =>
+      prev.map((g) => ({
+        ...g,
+        rows: g.rows.map((r) => ({
+          ...r,
+          date: batchDefaultDate,
+          benefitType: batchDefaultBenefit,
+          claimStatus: batchDefaultStatus,
+          disbursedDate:
+            batchDefaultStatus === 'disbursed' ? r.disbursedDate || batchDefaultDate : '',
+        })),
+      }))
+    );
   };
 
   const handleBatchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    const activeRows = batchRows.filter((r) => !isRowUntouched(r));
-    if (activeRows.length === 0) {
-      setError('Isi minimal 1 baris faktur (nama konsumen, kontak, dan total belanja).');
+    const activeGroups = batchGroups.filter((g) => !isGroupUntouched(g));
+    if (activeGroups.length === 0) {
+      setError('Isi nama konsumen dan minimal 1 faktur dengan total belanja > Rp 0.');
       return;
     }
 
-    const seenNumbers = new Map<string, number>();
+    const seenNumbers = new Map<string, string>();
     const payloads: Array<Omit<Invoice, 'id' | 'createdAt'>> = [];
 
-    for (let idx = 0; idx < batchRows.length; idx++) {
-      const r = batchRows[idx];
-      if (isRowUntouched(r)) continue;
-      const rowNum = idx + 1;
+    for (let gIdx = 0; gIdx < batchGroups.length; gIdx++) {
+      const grp = batchGroups[gIdx];
+      if (isGroupUntouched(grp)) continue;
+      const trimmedGroupName = (
+        grp.selectedMasterCustomer?.name || grp.customerName
+      ).trim();
+      const grpLabel = trimmedGroupName || `Form Konsumen #${gIdx + 1}`;
 
-      if (!r.invoiceNumber.trim()) {
-        setError(`Baris #${rowNum}: Nomor faktur tidak boleh kosong.`);
-        return;
-      }
-      const upperNo = r.invoiceNumber.trim().toUpperCase();
-      if (seenNumbers.has(upperNo)) {
+      const activeRowsInGroup = grp.rows.filter((r) => !isRowUntouched(r));
+      if (activeRowsInGroup.length === 0) {
         setError(
-          `Nomor faktur "${r.invoiceNumber.trim()}" duplikat pada Baris #${seenNumbers.get(upperNo)} dan Baris #${rowNum}.`
+          `${grpLabel}: Isi minimal 1 baris faktur dengan total belanja lebih dari Rp 0.`
         );
         return;
       }
-      seenNumbers.set(upperNo, rowNum);
 
-      if (!r.date) {
-        setError(`Baris #${rowNum}: Tanggal faktur wajib diisi.`);
+      if (!grp.customerName.trim()) {
+        setError(`${grpLabel}: Nama konsumen wajib diisi.`);
         return;
       }
-      if (!r.customerName.trim()) {
-        setError(`Baris #${rowNum}: Nama konsumen wajib diisi.`);
-        return;
-      }
-      if (!r.customerPhone.trim()) {
-        setError(`Baris #${rowNum}: Nomor WhatsApp / HP wajib diisi.`);
-        return;
-      }
-      if (r.purchaseAmount <= 0) {
-        setError(`Baris #${rowNum}: Nilai total belanja harus lebih besar dari Rp 0.`);
+      if (!grp.customerPhone.trim()) {
+        setError(`${grpLabel}: Nomor WhatsApp / HP wajib diisi.`);
         return;
       }
 
-      const calc = calculateCashback(
-        r.purchaseAmount,
-        settings,
-        r.isCustomRate ? r.customRate : undefined
-      );
-      const rowCashbackAmount = r.benefitType === 'parcel_only' ? 0 : calc.cashbackAmount;
-      const rowCashbackPct = r.benefitType === 'parcel_only' ? 0 : calc.effectivePercentage;
-      const rowGetParcel =
-        r.benefitType === 'cashback_parcel' || r.benefitType === 'parcel_only';
+      for (let rIdx = 0; rIdx < grp.rows.length; rIdx++) {
+        const r = grp.rows[rIdx];
+        if (isRowUntouched(r)) continue;
+        const rowLocation = `${grpLabel} · Faktur #${rIdx + 1}`;
 
-      payloads.push({
-        invoiceNumber: r.invoiceNumber.trim(),
-        date: r.date,
-        customerName: r.customerName.trim(),
-        customerPhone: r.customerPhone.trim(),
-        customerEmail: r.customerEmail.trim() || undefined,
-        category: r.category,
-        itemsDescription: r.itemsDescription.trim() || undefined,
-        purchaseAmount: r.purchaseAmount,
-        cashbackPercentage: rowCashbackPct,
-        cashbackAmount: rowCashbackAmount,
-        claimStatus: r.claimStatus,
-        payoutMethod,
-        disbursedDate:
-          r.claimStatus === 'disbursed' ? r.disbursedDate || r.date : undefined,
-        notes: r.notes.trim() || undefined,
-        getParcel: rowGetParcel,
-        benefitType: r.benefitType,
-      });
+        if (!r.invoiceNumber.trim()) {
+          setError(`${rowLocation}: Nomor faktur tidak boleh kosong.`);
+          return;
+        }
+        const upperNo = r.invoiceNumber.trim().toUpperCase();
+        if (seenNumbers.has(upperNo)) {
+          setError(
+            `Nomor faktur "${r.invoiceNumber.trim()}" duplikat pada ${seenNumbers.get(upperNo)} dan ${rowLocation}.`
+          );
+          return;
+        }
+        seenNumbers.set(upperNo, rowLocation);
+
+        if (!r.date) {
+          setError(`${rowLocation}: Tanggal faktur wajib diisi.`);
+          return;
+        }
+        if (r.purchaseAmount <= 0) {
+          setError(`${rowLocation}: Nilai total belanja harus lebih besar dari Rp 0.`);
+          return;
+        }
+
+        const calc = calculateCashback(
+          r.purchaseAmount,
+          settings,
+          r.isCustomRate ? r.customRate : undefined
+        );
+        const rowCashbackAmount = r.benefitType === 'parcel_only' ? 0 : calc.cashbackAmount;
+        const rowCashbackPct = r.benefitType === 'parcel_only' ? 0 : calc.effectivePercentage;
+        const rowGetParcel =
+          r.benefitType === 'cashback_parcel' || r.benefitType === 'parcel_only';
+
+        payloads.push({
+          invoiceNumber: r.invoiceNumber.trim(),
+          date: r.date,
+          customerName: grp.customerName.trim(),
+          customerPhone: grp.customerPhone.trim(),
+          customerEmail: grp.customerEmail.trim() || undefined,
+          category: grp.category,
+          itemsDescription: r.itemsDescription.trim() || undefined,
+          purchaseAmount: r.purchaseAmount,
+          cashbackPercentage: rowCashbackPct,
+          cashbackAmount: rowCashbackAmount,
+          claimStatus: r.claimStatus,
+          payoutMethod,
+          disbursedDate:
+            r.claimStatus === 'disbursed' ? r.disbursedDate || r.date : undefined,
+          notes: r.notes.trim() || undefined,
+          getParcel: rowGetParcel,
+          benefitType: r.benefitType,
+        });
+      }
     }
 
     setIsSavingBatch(true);
@@ -725,7 +774,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               </h2>
               <p className="text-[11px] text-slate-500 truncate">
                 {entryMode === 'batch' && !editingInvoice
-                  ? 'Entri banyak transaksi sekaligus dengan kalkulasi cashback otomatis'
+                  ? 'Isi nama konsumen cukup sekali per form — buat form baru jika konsumen berbeda'
                   : 'Lengkapi identitas faktur, data konsumen, dan nominal transaksi'}
               </p>
             </div>
@@ -1136,7 +1185,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   </div>
                 </div>
 
-                {/* Paket Hak Konsumen (Clean Segmented Control) */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-[11px] font-semibold text-slate-700">
@@ -1187,7 +1235,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   </div>
                 </div>
 
-                {/* Live Calculation Readout */}
                 <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap text-slate-800 font-semibold text-[11px]">
@@ -1294,7 +1341,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               </section>
             </div>
 
-            {/* Footer */}
             <div className="px-4 py-3.5 sm:px-6 border-t border-slate-200 bg-white flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -1315,7 +1361,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         )}
 
         {/* ===============================================================
-         * MODE B: BATCH / MULTI-INVOICE LEDGER ENTRY (BANYAK FAKTUR)
+         * MODE B: GROUPED MULTI-INVOICE ENTRY PER CUSTOMER
+         * (Isi nama konsumen cukup sekali per form; buat form baru jika nama beda)
          * =============================================================== */}
         {entryMode === 'batch' && !editingInvoice && (
           <form
@@ -1330,15 +1377,15 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 </div>
               )}
 
-              {/* Compact Batch Defaults Panel */}
-              <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3">
+              {/* Global Quick Defaults Bar */}
+              <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Pengaturan Cepat Bawaan (Opsional)
+                      Pengaturan Cepat Semua Faktur (Opsional)
                     </h3>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Terapkan tanggal, konsumen, paket, atau status yang sama ke seluruh baris.
+                      Atur tanggal, paket hak, atau status bawaan lalu terapkan ke semua form.
                     </p>
                   </div>
                   <button
@@ -1351,10 +1398,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
                     <label className="block text-[10px] font-semibold text-slate-500 mb-1">
-                      Tanggal Bawaan
+                      Tanggal Faktur Bawaan
                     </label>
                     <input
                       type="date"
@@ -1363,72 +1410,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                       className={`${batchInputClass} font-mono`}
                     />
                   </div>
-
-                  <div className="relative" ref={batchDefaultCustRef}>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">
-                      Konsumen Bawaan (Semua Baris)
-                    </label>
-                    {batchDefaultCustomer ? (
-                      <div className="h-9 flex items-center justify-between gap-1.5 px-2.5 bg-slate-50 border border-slate-300 rounded-lg">
-                        <span className="font-semibold text-slate-900 truncate">
-                          {batchDefaultCustomer.name}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBatchDefaultCustomer(null);
-                            setBatchCustSearch('');
-                          }}
-                          className="text-slate-500 hover:text-slate-900 font-bold shrink-0 px-1"
-                          title="Kosongkan konsumen bawaan"
-                        >
-                          &times;
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <input
-                          type="text"
-                          value={batchCustSearch}
-                          onChange={(e) => {
-                            setBatchCustSearch(e.target.value);
-                            setIsBatchCustDropdownOpen(true);
-                          }}
-                          onFocus={() => setIsBatchCustDropdownOpen(true)}
-                          placeholder="Pilih 1 konsumen (opsional)..."
-                          className={batchInputClass}
-                        />
-                        {isBatchCustDropdownOpen && (
-                          <div className="absolute z-40 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto divide-y divide-slate-100">
-                            {batchDefaultCustResults.length === 0 ? (
-                              <div className="p-2.5 text-[11px] text-slate-500">
-                                Tidak ditemukan di Master Konsumen.
-                              </div>
-                            ) : (
-                              batchDefaultCustResults.map((c) => (
-                                <button
-                                  key={c.id}
-                                  type="button"
-                                  onClick={() => {
-                                    setBatchDefaultCustomer(c);
-                                    setIsBatchCustDropdownOpen(false);
-                                    setBatchCustSearch('');
-                                  }}
-                                  className="w-full text-left px-3 py-2 hover:bg-slate-50 text-xs"
-                                >
-                                  <div className="font-bold text-slate-900">{c.name}</div>
-                                  <div className="text-[10px] font-mono text-slate-500">
-                                    {c.customerCode} &middot; {c.phone}
-                                  </div>
-                                </button>
-                              ))
-                            )}
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-
                   <div>
                     <label className="block text-[10px] font-semibold text-slate-500 mb-1">
                       Paket Hak Bawaan
@@ -1445,7 +1426,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                       <option value="parcel_only">Parcel Saja</option>
                     </select>
                   </div>
-
                   <div>
                     <label className="block text-[10px] font-semibold text-slate-500 mb-1">
                       Status Pencairan Bawaan
@@ -1463,223 +1443,155 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 </div>
               </div>
 
-              {/* Ledger Table Container */}
-              <div className="bg-white border border-slate-200 rounded-xl overflow-visible">
-                {/* Toolbar above rows */}
-                <div className="px-3.5 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 rounded-t-xl">
-                  <div className="text-[11px] font-bold text-slate-700 flex items-center gap-2">
-                    <span>Daftar Baris Faktur ({batchRows.length} baris)</span>
-                    <span className="text-slate-300">&middot;</span>
-                    <span className="font-normal text-slate-500">
-                      Baris kosong otomatis dilewati
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowBatchNotesColumn((v) => !v)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors flex items-center gap-1 whitespace-nowrap ${
-                      showBatchNotesColumn
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    <FileText className="w-3 h-3" />
-                    <span>{showBatchNotesColumn ? 'Sembunyikan Keterangan' : '+ Keterangan Barang'}</span>
-                  </button>
-                </div>
-
-                {/* Desktop Column Header */}
-                <div className="hidden lg:grid lg:grid-cols-24 gap-2 px-3.5 py-2 bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  <div className="col-span-1 text-center">#</div>
-                  <div className="col-span-3">No. Faktur *</div>
-                  <div className="col-span-3">Tanggal *</div>
-                  <div className="col-span-4">Konsumen *</div>
-                  <div className="col-span-3">No. WA / HP *</div>
-                  <div className="col-span-3">Total Belanja *</div>
-                  <div className="col-span-3">Paket &amp; %</div>
-                  <div className="col-span-2">Status</div>
-                  <div className="col-span-2 text-right">Cashback &amp; Aksi</div>
-                </div>
-
-                {/* Rows */}
-                <div className="divide-y divide-slate-100">
-                  {batchRows.map((row, idx) => {
-                    const rowCalc = calculateCashback(
-                      row.purchaseAmount,
+              {/* Customer Groups List */}
+              <div className="space-y-4">
+                {batchGroups.map((group, gIdx) => {
+                  const groupFilledRows = group.rows.filter((r) => !isRowUntouched(r));
+                  const groupTotalPurchase = groupFilledRows.reduce(
+                    (sum, r) => sum + r.purchaseAmount,
+                    0
+                  );
+                  const groupTotalCashback = groupFilledRows.reduce((sum, r) => {
+                    const c = calculateCashback(
+                      r.purchaseAmount,
                       settings,
-                      row.isCustomRate ? row.customRate : undefined
+                      r.isCustomRate ? r.customRate : undefined
                     );
-                    const rowCashback =
-                      row.benefitType === 'parcel_only' ? 0 : rowCalc.cashbackAmount;
-                    const untouched = isRowUntouched(row);
-                    const rowSuggestions =
-                      activeRowSearchId === row.rowId
-                        ? filterCustomersByQuery(row.customerName, 6)
-                        : [];
+                    return sum + (r.benefitType === 'parcel_only' ? 0 : c.cashbackAmount);
+                  }, 0);
 
-                    return (
-                      <div
-                        key={row.rowId}
-                        className={`p-3 lg:px-3.5 lg:py-2.5 transition-colors ${
-                          untouched ? 'bg-slate-50/40' : 'bg-white hover:bg-slate-50/50'
-                        }`}
-                      >
-                        {/* Mobile Row Meta */}
-                        <div className="flex lg:hidden items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100">
-                          <div className="flex items-center gap-2 text-xs">
-                            <span className="font-mono font-bold text-slate-900">
-                              #{idx + 1}
-                            </span>
-                            {!untouched && (
-                              <span className="font-mono tabular-nums font-bold text-emerald-700">
-                                &middot; {formatRupiah(rowCashback)}
+                  const suggestions =
+                    openGroupDropdownId === group.groupId
+                      ? filterCustomersByQuery(
+                          group.selectedMasterCustomer
+                            ? group.customerSearchQuery
+                            : group.customerName,
+                          8
+                        )
+                      : [];
+
+                  return (
+                    <section
+                      key={group.groupId}
+                      className="bg-white border border-slate-200 rounded-xl overflow-visible"
+                    >
+                      {/* Group Customer Header */}
+                      <div className="p-3.5 sm:p-4 border-b border-slate-200 bg-slate-50/70 rounded-t-xl space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {(() => {
+                              const resolvedCustomerTitle = (
+                                group.selectedMasterCustomer?.name || group.customerName
+                              ).trim();
+                              return resolvedCustomerTitle ? (
+                                <span className="text-xs font-extrabold text-slate-900 truncate">
+                                  {resolvedCustomerTitle}
+                                </span>
+                              ) : (
+                                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800">
+                                  Form Konsumen #{gIdx + 1}
+                                </span>
+                              );
+                            })()}
+                            {group.selectedMasterCustomer && (
+                              <span className="text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-1">
+                                <span className="text-slate-300">&middot;</span>
+                                <UserCheck className="w-3.5 h-3.5" />
+                                <span>
+                                  Master {group.selectedMasterCustomer.customerCode}
+                                </span>
+                              </span>
+                            )}
+                            {groupFilledRows.length > 0 && (
+                              <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                                <span className="text-slate-300 mr-1.5">&middot;</span>
+                                {groupFilledRows.length} faktur &middot;{' '}
+                                <strong className="text-emerald-700">
+                                  {formatRupiah(groupTotalCashback)}
+                                </strong>
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-1">
-                            {idx > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => handleCopyCustomerFromAbove(idx)}
-                                className="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold"
-                              >
-                                Sama Atas
-                              </button>
-                            )}
+
+                          {batchGroups.length > 1 && (
                             <button
                               type="button"
-                              onClick={() => handleDuplicateBatchRow(row)}
-                              className="p-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600"
-                              title="Duplikat baris"
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveBatchRow(row.rowId)}
-                              disabled={batchRows.length <= 1}
-                              className="p-1.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-600 disabled:opacity-40"
-                              title="Hapus baris"
+                              onClick={() => handleRemoveCustomerGroup(group.groupId)}
+                              className="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-rose-600 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
+                              <span>Hapus Form</span>
                             </button>
-                          </div>
+                          )}
                         </div>
 
-                        {/* Aligned Row Grid */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-24 gap-2 items-center">
-                          {/* # */}
-                          <div className="hidden lg:flex lg:col-span-1 flex-col items-center justify-center gap-0.5">
-                            <span className="font-mono font-bold text-slate-700 text-[11px]">
-                              {idx + 1}
-                            </span>
-                            {idx > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => handleCopyCustomerFromAbove(idx)}
-                                className="text-[9px] font-semibold text-emerald-700 hover:underline leading-none"
-                                title="Samakan konsumen dengan baris di atas"
-                              >
-                                =atas
-                              </button>
-                            )}
-                          </div>
-
-                          {/* No. Faktur */}
-                          <div className="lg:col-span-3">
-                            <label className="lg:hidden block text-[10px] font-semibold text-slate-500 mb-0.5">
-                              No. Faktur *
+                        {/* Single Customer Input Row for this entire Group */}
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                          <div className="sm:col-span-5 relative">
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                              Nama Konsumen (Isi Sekali untuk Semua Faktur di Bawah) *
                             </label>
-                            <input
-                              type="text"
-                              value={row.invoiceNumber}
-                              onChange={(e) =>
-                                updateBatchRow(row.rowId, (r) => ({
-                                  ...r,
-                                  invoiceNumber: e.target.value,
-                                }))
-                              }
-                              placeholder="INV-..."
-                              className={`${batchInputClass} font-mono`}
-                            />
-                          </div>
+                            <div className="relative">
+                              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type="text"
+                                value={group.customerName}
+                                onFocus={() => setOpenGroupDropdownId(group.groupId)}
+                                onBlur={() => {
+                                  setTimeout(() => {
+                                    setOpenGroupDropdownId((curr) =>
+                                      curr === group.groupId ? null : curr
+                                    );
+                                  }, 180);
+                                }}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setOpenGroupDropdownId(group.groupId);
+                                  updateGroup(group.groupId, (g) => ({
+                                    ...g,
+                                    customerName: val,
+                                    selectedMasterCustomer:
+                                      g.selectedMasterCustomer &&
+                                      g.selectedMasterCustomer.name === val
+                                        ? g.selectedMasterCustomer
+                                        : null,
+                                  }));
+                                }}
+                                placeholder="Ketik nama atau pilih dari Master Konsumen..."
+                                className={`${batchInputClass} pl-8 font-semibold`}
+                              />
+                            </div>
 
-                          {/* Tanggal */}
-                          <div className="lg:col-span-3">
-                            <label className="lg:hidden block text-[10px] font-semibold text-slate-500 mb-0.5">
-                              Tanggal *
-                            </label>
-                            <input
-                              type="date"
-                              value={row.date}
-                              onChange={(e) =>
-                                updateBatchRow(row.rowId, (r) => ({
-                                  ...r,
-                                  date: e.target.value,
-                                }))
-                              }
-                              className={`${batchInputClass} font-mono px-2`}
-                            />
-                          </div>
-
-                          {/* Konsumen + Autocomplete */}
-                          <div className="lg:col-span-4 relative">
-                            <label className="lg:hidden block text-[10px] font-semibold text-slate-500 mb-0.5">
-                              Nama Konsumen *
-                            </label>
-                            <input
-                              type="text"
-                              value={row.customerName}
-                              onFocus={() => setActiveRowSearchId(row.rowId)}
-                              onBlur={() => {
-                                setTimeout(() => {
-                                  setActiveRowSearchId((curr) =>
-                                    curr === row.rowId ? null : curr
-                                  );
-                                }, 180);
-                              }}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setActiveRowSearchId(row.rowId);
-                                updateBatchRow(row.rowId, (r) => ({
-                                  ...r,
-                                  customerName: val,
-                                  selectedMasterCustomer:
-                                    r.selectedMasterCustomer &&
-                                    r.selectedMasterCustomer.name === val
-                                      ? r.selectedMasterCustomer
-                                      : null,
-                                }));
-                              }}
-                              placeholder="Ketik / pilih Master..."
-                              className={`${batchInputClass} font-semibold`}
-                            />
-
-                            {activeRowSearchId === row.rowId && rowSuggestions.length > 0 && (
-                              <div className="absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-44 overflow-y-auto divide-y divide-slate-100">
-                                {rowSuggestions.map((cust) => (
+                            {openGroupDropdownId === group.groupId && suggestions.length > 0 && (
+                              <div className="absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-52 overflow-y-auto divide-y divide-slate-100">
+                                <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                                  Pilih Master Konsumen
+                                </div>
+                                {suggestions.map((cust) => (
                                   <button
                                     key={cust.id}
                                     type="button"
                                     onMouseDown={(ev) => {
                                       ev.preventDefault();
-                                      updateBatchRow(row.rowId, (r) => ({
-                                        ...r,
+                                      updateGroup(group.groupId, (g) => ({
+                                        ...g,
                                         selectedMasterCustomer: cust,
                                         customerName: cust.name,
                                         customerPhone: cust.phone,
                                         customerEmail: cust.email || '',
                                       }));
-                                      setActiveRowSearchId(null);
+                                      setOpenGroupDropdownId(null);
                                     }}
-                                    className="w-full text-left px-2.5 py-2 hover:bg-slate-50 text-xs"
+                                    className="w-full text-left px-3 py-2 hover:bg-slate-50 text-xs flex items-center justify-between gap-2"
                                   >
-                                    <div className="font-bold text-slate-900 truncate">
-                                      {cust.name}
-                                    </div>
-                                    <div className="text-[10px] font-mono text-slate-500">
-                                      {cust.customerCode} &middot; {cust.phone}
+                                    <div className="min-w-0">
+                                      <div className="font-bold text-slate-900 truncate">
+                                        {cust.name}
+                                      </div>
+                                      <div className="text-[10px] font-mono text-slate-500">
+                                        {cust.customerCode} &middot; {cust.phone}
+                                        {cust.city ? ` · ${cust.city}` : ''}
+                                      </div>
                                     </div>
                                   </button>
                                 ))}
@@ -1687,256 +1599,402 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                             )}
                           </div>
 
-                          {/* No WA */}
-                          <div className="lg:col-span-3">
-                            <label className="lg:hidden block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          <div className="sm:col-span-4">
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-1">
                               No. WhatsApp / HP *
                             </label>
                             <input
                               type="tel"
-                              value={row.customerPhone}
+                              value={group.customerPhone}
                               onChange={(e) =>
-                                updateBatchRow(row.rowId, (r) => ({
-                                  ...r,
+                                updateGroup(group.groupId, (g) => ({
+                                  ...g,
                                   customerPhone: e.target.value,
                                 }))
                               }
-                              placeholder="0812..."
+                              placeholder="081234567890"
                               className={`${batchInputClass} font-mono`}
                             />
                           </div>
 
-                          {/* Total Belanja */}
-                          <div className="lg:col-span-3">
-                            <label className="lg:hidden block text-[10px] font-semibold text-slate-500 mb-0.5">
-                              Total Belanja (Rp) *
+                          <div className="sm:col-span-3">
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                              Email (Opsional)
                             </label>
-                            <div className="relative">
-                              <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] font-mono font-bold text-slate-400">
-                                Rp
-                              </span>
-                              <input
-                                type="text"
-                                value={
-                                  row.purchaseAmountInput
-                                    ? Number(row.purchaseAmountInput).toLocaleString('id-ID')
-                                    : ''
-                                }
-                                onChange={(e) => {
-                                  const rawVal = e.target.value.replace(/\D/g, '');
-                                  const num = Number(rawVal) || 0;
-                                  updateBatchRow(row.rowId, (r) => ({
-                                    ...r,
-                                    purchaseAmount: num,
-                                    purchaseAmountInput: rawVal,
-                                  }));
-                                }}
-                                placeholder="0"
-                                className={`${batchInputClass} pl-7 font-mono font-bold tabular-nums text-right`}
-                              />
-                            </div>
-                          </div>
-
-                          {/* Paket & % */}
-                          <div className="lg:col-span-3 flex items-center gap-1">
-                            <select
-                              value={row.benefitType}
+                            <input
+                              type="email"
+                              value={group.customerEmail}
                               onChange={(e) =>
-                                updateBatchRow(row.rowId, (r) => ({
-                                  ...r,
-                                  benefitType: e.target.value as CustomerBenefitType,
+                                updateGroup(group.groupId, (g) => ({
+                                  ...g,
+                                  customerEmail: e.target.value,
                                 }))
                               }
-                              className={`${batchInputClass} px-1.5 flex-1 min-w-0`}
-                              aria-label="Paket hak baris"
-                            >
-                              <option value="cashback_parcel">CB + Parsel</option>
-                              <option value="cashback_only">CB Saja</option>
-                              <option value="parcel_only">Parsel Saja</option>
-                            </select>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateBatchRow(row.rowId, (r) => ({
-                                  ...r,
-                                  isCustomRate: !r.isCustomRate,
-                                }))
-                              }
-                              className={`h-9 px-1.5 rounded-lg border text-[10px] font-mono font-bold shrink-0 transition-colors ${
-                                row.isCustomRate
-                                  ? 'bg-slate-900 border-slate-900 text-white'
-                                  : 'bg-slate-50 border-slate-200 text-slate-500 hover:text-slate-800'
-                              }`}
-                              title="Aktifkan persentase khusus baris ini"
-                            >
-                              %
-                            </button>
-
-                            {row.isCustomRate && (
-                              <input
-                                type="number"
-                                step="0.1"
-                                min="0"
-                                max="100"
-                                value={row.customRate}
-                                onChange={(e) =>
-                                  updateBatchRow(row.rowId, (r) => ({
-                                    ...r,
-                                    customRate: parseFloat(e.target.value) || 0,
-                                  }))
-                                }
-                                className="w-12 h-9 px-1 bg-white border border-slate-300 rounded-lg font-mono text-[11px] text-center shrink-0"
-                              />
-                            )}
-                          </div>
-
-                          {/* Status */}
-                          <div className="lg:col-span-2">
-                            <label className="lg:hidden block text-[10px] font-semibold text-slate-500 mb-0.5">
-                              Status Pencairan
-                            </label>
-                            <select
-                              value={row.claimStatus}
-                              onChange={(e) =>
-                                updateBatchRow(row.rowId, (r) => ({
-                                  ...r,
-                                  claimStatus: e.target.value as ClaimStatus,
-                                }))
-                              }
-                              className={`${batchInputClass} px-1.5`}
-                              aria-label="Status klaim baris"
-                            >
-                              <option value="pending">Menunggu</option>
-                              <option value="ready">Siap Cair</option>
-                              <option value="disbursed">Sudah Cair</option>
-                            </select>
-                          </div>
-
-                          {/* Desktop Cashback & Actions */}
-                          <div className="hidden lg:flex lg:col-span-2 items-center justify-end gap-1.5">
-                            <div className="text-right min-w-0">
-                              <div
-                                className={`font-mono tabular-nums font-bold text-[11px] truncate ${
-                                  untouched
-                                    ? 'text-slate-300'
-                                    : row.benefitType === 'parcel_only'
-                                      ? 'text-slate-400'
-                                      : 'text-emerald-700'
-                                }`}
-                              >
-                                {untouched ? 'Rp 0' : formatRupiah(rowCashback)}
-                              </div>
-                              {!untouched && rowCalc.isBelowMinimum && row.benefitType !== 'parcel_only' && (
-                                <div className="text-[9px] text-amber-600 leading-none">
-                                  Min. belanja
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-0.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleDuplicateBatchRow(row)}
-                                className="p-1 rounded-md text-slate-400 hover:text-slate-800 hover:bg-slate-100"
-                                title="Duplikat baris ini"
-                              >
-                                <Copy className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveBatchRow(row.rowId)}
-                                disabled={batchRows.length <= 1}
-                                className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-30"
-                                title="Hapus baris"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
+                              placeholder="nama@email.com"
+                              className={batchInputClass}
+                            />
                           </div>
                         </div>
+                      </div>
 
-                        {/* Optional Notes / Description sub-row */}
-                        {showBatchNotesColumn && (
-                          <div className="mt-2 pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <input
-                              type="text"
-                              value={row.itemsDescription}
-                              onChange={(e) =>
-                                updateBatchRow(row.rowId, (r) => ({
-                                  ...r,
-                                  itemsDescription: e.target.value,
-                                }))
-                              }
-                              placeholder="Rincian barang / keterangan faktur (opsional)..."
-                              className={batchInputClass}
-                            />
-                            <input
-                              type="text"
-                              value={row.notes}
-                              onChange={(e) =>
-                                updateBatchRow(row.rowId, (r) => ({
-                                  ...r,
-                                  notes: e.target.value,
-                                }))
-                              }
-                              placeholder="Catatan pencairan tambahan (opsional)..."
-                              className={batchInputClass}
-                            />
+                      {/* Desktop Column Header for this Customer's Invoice Rows */}
+                      <div className="hidden lg:grid lg:grid-cols-24 gap-2 px-3.5 py-2 bg-slate-50/80 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        <div className="col-span-1 text-center">#</div>
+                        <div className="col-span-4">No. Faktur *</div>
+                        <div className="col-span-3">Tanggal *</div>
+                        <div className="col-span-4">Total Belanja (Rp) *</div>
+                        <div className="col-span-4">Keterangan Barang</div>
+                        <div className="col-span-3">Paket &amp; %</div>
+                        <div className="col-span-2">Status</div>
+                        <div className="col-span-3 text-right">Cashback &amp; Aksi</div>
+                      </div>
+
+                      {/* Invoice Rows inside this Customer Group */}
+                      <div className="divide-y divide-slate-100">
+                        {group.rows.map((row, rIdx) => {
+                          const rowCalc = calculateCashback(
+                            row.purchaseAmount,
+                            settings,
+                            row.isCustomRate ? row.customRate : undefined
+                          );
+                          const rowCashback =
+                            row.benefitType === 'parcel_only' ? 0 : rowCalc.cashbackAmount;
+                          const untouched = isRowUntouched(row);
+
+                          return (
+                            <div
+                              key={row.rowId}
+                              className={`p-3 lg:px-3.5 lg:py-2.5 transition-colors ${
+                                untouched ? 'bg-slate-50/35' : 'bg-white hover:bg-slate-50/50'
+                              }`}
+                            >
+                              {/* Mobile Row Meta */}
+                              <div className="flex lg:hidden items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100">
+                                <div className="flex items-center gap-2 text-xs">
+                                  <span className="font-mono font-bold text-slate-900">
+                                    Faktur #{rIdx + 1}
+                                  </span>
+                                  {!untouched && (
+                                    <span className="font-mono tabular-nums font-bold text-emerald-700">
+                                      &middot; {formatRupiah(rowCashback)}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleDuplicateRowInGroup(group.groupId, row)
+                                    }
+                                    className="p-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600"
+                                    title="Duplikat faktur ini"
+                                  >
+                                    <Copy className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleRemoveRowInGroup(group.groupId, row.rowId)
+                                    }
+                                    disabled={group.rows.length <= 1}
+                                    className="p-1.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-600 disabled:opacity-40"
+                                    title="Hapus faktur"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-24 gap-2 items-center">
+                                <div className="hidden lg:flex lg:col-span-1 justify-center">
+                                  <span className="font-mono font-bold text-slate-600 text-[11px]">
+                                    {rIdx + 1}
+                                  </span>
+                                </div>
+
+                                {/* No Faktur */}
+                                <div className="lg:col-span-4">
+                                  <label className="lg:hidden block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    No. Faktur *
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={row.invoiceNumber}
+                                    onChange={(e) =>
+                                      updateGroupRow(group.groupId, row.rowId, (r) => ({
+                                        ...r,
+                                        invoiceNumber: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="INV-..."
+                                    className={`${batchInputClass} font-mono`}
+                                  />
+                                </div>
+
+                                {/* Tanggal */}
+                                <div className="lg:col-span-3">
+                                  <label className="lg:hidden block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    Tanggal *
+                                  </label>
+                                  <input
+                                    type="date"
+                                    value={row.date}
+                                    onChange={(e) =>
+                                      updateGroupRow(group.groupId, row.rowId, (r) => ({
+                                        ...r,
+                                        date: e.target.value,
+                                      }))
+                                    }
+                                    className={`${batchInputClass} font-mono px-2`}
+                                  />
+                                </div>
+
+                                {/* Total Belanja */}
+                                <div className="lg:col-span-4">
+                                  <label className="lg:hidden block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    Total Belanja (Rp) *
+                                  </label>
+                                  <div className="relative">
+                                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono font-bold text-slate-400">
+                                      Rp
+                                    </span>
+                                    <input
+                                      type="text"
+                                      value={
+                                        row.purchaseAmountInput
+                                          ? Number(row.purchaseAmountInput).toLocaleString('id-ID')
+                                          : ''
+                                      }
+                                      onChange={(e) => {
+                                        const rawVal = e.target.value.replace(/\D/g, '');
+                                        const num = Number(rawVal) || 0;
+                                        updateGroupRow(group.groupId, row.rowId, (r) => ({
+                                          ...r,
+                                          purchaseAmount: num,
+                                          purchaseAmountInput: rawVal,
+                                        }));
+                                      }}
+                                      placeholder="0"
+                                      className={`${batchInputClass} pl-8 font-mono font-bold tabular-nums text-right`}
+                                    />
+                                  </div>
+                                </div>
+
+                                {/* Keterangan */}
+                                <div className="lg:col-span-4">
+                                  <label className="lg:hidden block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    Keterangan Barang (Opsional)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={row.itemsDescription}
+                                    onChange={(e) =>
+                                      updateGroupRow(group.groupId, row.rowId, (r) => ({
+                                        ...r,
+                                        itemsDescription: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="Opsional (mis. TV / Sembako)"
+                                    className={batchInputClass}
+                                  />
+                                </div>
+
+                                {/* Paket & % */}
+                                <div className="lg:col-span-3 flex items-center gap-1">
+                                  <select
+                                    value={row.benefitType}
+                                    onChange={(e) =>
+                                      updateGroupRow(group.groupId, row.rowId, (r) => ({
+                                        ...r,
+                                        benefitType: e.target.value as CustomerBenefitType,
+                                      }))
+                                    }
+                                    className={`${batchInputClass} px-1.5 flex-1 min-w-0`}
+                                    aria-label="Paket hak baris"
+                                  >
+                                    <option value="cashback_parcel">CB + Parsel</option>
+                                    <option value="cashback_only">CB Saja</option>
+                                    <option value="parcel_only">Parsel Saja</option>
+                                  </select>
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateGroupRow(group.groupId, row.rowId, (r) => ({
+                                        ...r,
+                                        isCustomRate: !r.isCustomRate,
+                                      }))
+                                    }
+                                    className={`h-9 px-1.5 rounded-lg border text-[10px] font-mono font-bold shrink-0 transition-colors ${
+                                      row.isCustomRate
+                                        ? 'bg-slate-900 border-slate-900 text-white'
+                                        : 'bg-slate-50 border-slate-200 text-slate-500 hover:text-slate-800'
+                                    }`}
+                                    title="Aktifkan persentase khusus baris ini"
+                                  >
+                                    %
+                                  </button>
+
+                                  {row.isCustomRate && (
+                                    <input
+                                      type="number"
+                                      step="0.1"
+                                      min="0"
+                                      max="100"
+                                      value={row.customRate}
+                                      onChange={(e) =>
+                                        updateGroupRow(group.groupId, row.rowId, (r) => ({
+                                          ...r,
+                                          customRate: parseFloat(e.target.value) || 0,
+                                        }))
+                                      }
+                                      className="w-12 h-9 px-1 bg-white border border-slate-300 rounded-lg font-mono text-[11px] text-center shrink-0"
+                                    />
+                                  )}
+                                </div>
+
+                                {/* Status */}
+                                <div className="lg:col-span-2">
+                                  <label className="lg:hidden block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    Status
+                                  </label>
+                                  <select
+                                    value={row.claimStatus}
+                                    onChange={(e) =>
+                                      updateGroupRow(group.groupId, row.rowId, (r) => ({
+                                        ...r,
+                                        claimStatus: e.target.value as ClaimStatus,
+                                      }))
+                                    }
+                                    className={`${batchInputClass} px-1.5`}
+                                    aria-label="Status klaim baris"
+                                  >
+                                    <option value="pending">Menunggu</option>
+                                    <option value="ready">Siap Cair</option>
+                                    <option value="disbursed">Sudah Cair</option>
+                                  </select>
+                                </div>
+
+                                {/* Desktop Cashback & Actions */}
+                                <div className="hidden lg:flex lg:col-span-3 items-center justify-end gap-2">
+                                  <div className="text-right min-w-0">
+                                    <div
+                                      className={`font-mono tabular-nums font-bold text-[11px] truncate ${
+                                        untouched
+                                          ? 'text-slate-300'
+                                          : row.benefitType === 'parcel_only'
+                                            ? 'text-slate-400'
+                                            : 'text-emerald-700'
+                                      }`}
+                                    >
+                                      {untouched ? 'Rp 0' : formatRupiah(rowCashback)}
+                                    </div>
+                                    {!untouched &&
+                                      rowCalc.isBelowMinimum &&
+                                      row.benefitType !== 'parcel_only' && (
+                                        <div className="text-[9px] text-amber-600 leading-none">
+                                          Min. belanja
+                                        </div>
+                                      )}
+                                  </div>
+
+                                  <div className="flex items-center gap-0.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleDuplicateRowInGroup(group.groupId, row)
+                                      }
+                                      className="p-1.5 rounded-md text-slate-400 hover:text-slate-800 hover:bg-slate-100"
+                                      title="Duplikat faktur ini"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleRemoveRowInGroup(group.groupId, row.rowId)
+                                      }
+                                      disabled={group.rows.length <= 1}
+                                      className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-30"
+                                      title="Hapus baris faktur"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Group Footer: Add More Invoices for THIS Consumer */}
+                      <div className="px-3.5 py-2.5 border-t border-slate-200 bg-slate-50/50 rounded-b-xl flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleAddRowsToGroup(group.groupId, 1)}
+                            className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <Plus className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Tambah Faktur Konsumen Ini</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAddRowsToGroup(group.groupId, 3)}
+                            className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <Plus className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>+3 Faktur</span>
+                          </button>
+                        </div>
+
+                        {groupFilledRows.length > 0 && (
+                          <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                            Subtotal Belanja:{' '}
+                            <strong className="text-slate-900">
+                              {formatRupiah(groupTotalPurchase)}
+                            </strong>
                           </div>
                         )}
                       </div>
-                    );
-                  })}
-                </div>
+                    </section>
+                  );
+                })}
+              </div>
 
-                {/* Add Rows Footer Strip */}
-                <div className="px-3.5 py-2.5 border-t border-slate-200 bg-slate-50/70 rounded-b-xl flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleAddBatchRows(1)}
-                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 font-semibold flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <Plus className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Tambah 1 Baris</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAddBatchRows(5)}
-                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 font-semibold flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <Plus className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Tambah 5 Baris</span>
-                    </button>
-                  </div>
-
-                  {batchRows.some((r) => isRowUntouched(r)) &&
-                    batchRows.some((r) => !isRowUntouched(r)) && (
-                      <button
-                        type="button"
-                        onClick={handleClearBlankBatchRows}
-                        className="px-2.5 py-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 text-[11px] font-medium"
-                      >
-                        Bersihkan Baris Kosong
-                      </button>
-                    )}
-                </div>
+              {/* Add Different Customer Form CTA */}
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={handleAddCustomerGroup}
+                  className="w-full sm:w-auto px-5 py-2.5 rounded-xl border border-dashed border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 text-slate-800 text-xs font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                >
+                  <Users className="w-4 h-4 text-emerald-600" />
+                  <span>+ Buat Form Konsumen Berbeda</span>
+                </button>
               </div>
             </div>
 
             {/* Batch Summary & Submit Footer */}
             <div className="px-4 py-3.5 sm:px-6 border-t border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs">
                 <div>
-                  <span className="text-slate-500">Siap Simpan: </span>
+                  <span className="text-slate-500">Konsumen: </span>
                   <strong className="font-mono tabular-nums text-slate-900">
-                    {batchSummary.filledCount} faktur
+                    {batchSummary.customerCount}
                   </strong>
                 </div>
                 <span className="text-slate-300 hidden sm:inline">&middot;</span>
                 <div>
-                  <span className="text-slate-500">Total Belanja: </span>
+                  <span className="text-slate-500">Total Faktur: </span>
+                  <strong className="font-mono tabular-nums text-slate-900">
+                    {batchSummary.filledCount}
+                  </strong>
+                </div>
+                <span className="text-slate-300 hidden sm:inline">&middot;</span>
+                <div>
+                  <span className="text-slate-500">Belanja: </span>
                   <strong className="font-mono tabular-nums text-slate-900">
                     {formatRupiah(batchSummary.totalPurchase)}
                   </strong>
@@ -1946,13 +2004,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   <span className="text-slate-500">Total Cashback: </span>
                   <strong className="font-mono tabular-nums text-emerald-700">
                     {formatRupiah(batchSummary.totalCashback)}
-                  </strong>
-                </div>
-                <span className="text-slate-300 hidden sm:inline">&middot;</span>
-                <div>
-                  <span className="text-slate-500">Parsel: </span>
-                  <strong className="font-mono tabular-nums text-slate-900">
-                    {batchSummary.parcelCount}x
                   </strong>
                 </div>
               </div>
