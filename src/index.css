@@ -1408,16 +1408,281 @@ main .bg-white .p-2.rounded-lg {
   will-change: transform, opacity;
 }
 
+/* =========================================================================
+ * UNIVERSAL LIVING MICRO-INTERACTIONS (Buttons, Modals, Cards, Tables, Bars)
+ * ========================================================================= */
+
+/* 1. Working .animate-in Engine (Powers all modals, popovers, dropdowns & toasts) */
+@keyframes uiEnterMotion {
+  from {
+    opacity: var(--tw-enter-opacity, 1);
+    transform: translate3d(
+        var(--tw-enter-translate-x, 0px),
+        var(--tw-enter-translate-y, 0px),
+        0
+      )
+      scale(var(--tw-enter-scale, 1));
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-in {
+  --tw-enter-opacity: 1;
+  --tw-enter-scale: 1;
+  --tw-enter-translate-x: 0px;
+  --tw-enter-translate-y: 0px;
+  animation: uiEnterMotion var(--tw-enter-duration, 220ms) cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.fade-in {
+  --tw-enter-opacity: 0;
+}
+
+.zoom-in-95 {
+  --tw-enter-scale: 0.95;
+  --tw-enter-opacity: 0;
+  --tw-enter-translate-y: 6px;
+}
+
+.slide-in-from-bottom {
+  --tw-enter-translate-y: 16px;
+  --tw-enter-opacity: 0;
+}
+
+.slide-in-from-top-2 {
+  --tw-enter-translate-y: -8px;
+  --tw-enter-opacity: 0;
+}
+
+.animate-in.duration-150 {
+  --tw-enter-duration: 180ms;
+}
+
+.animate-in.duration-200 {
+  --tw-enter-duration: 220ms;
+}
+
+.animate-in.duration-300 {
+  --tw-enter-duration: 300ms;
+}
+
+/* 2. Universal Tactile Button & Interactive Control Physics */
+button:not(:disabled) {
+  transition:
+    transform 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    opacity 160ms ease;
+}
+
+button:not(:disabled):hover {
+  transform: translate3d(0, -1px, 0);
+}
+
+button:not(:disabled):active {
+  transform: translate3d(0, 1px, 0) scale(0.975);
+}
+
+/* Subtle SVG icon micro-bounce inside hovered buttons (never freeze .animate-spin) */
+button:not(:disabled) svg:not(.animate-spin) {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+button:not(:disabled):hover > svg:not(.animate-spin),
+button:not(:disabled):hover > span > svg:not(.animate-spin) {
+  transform: scale(1.1);
+}
+
+button:not(:disabled):active > svg:not(.animate-spin),
+button:not(:disabled):active > span > svg:not(.animate-spin) {
+  transform: scale(0.95);
+}
+
+/* Keep focus rings crisp & immediate */
+button:focus-visible,
+[role="tab"]:focus-visible {
+  outline: 2px solid rgba(16, 185, 129, 0.65);
+  outline-offset: 2px;
+}
+
+/* 3. Staggered Card, Grid, Section & Row Choreography */
+@keyframes uiCardRevealUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes uiTabPanelSlide {
+  0% {
+    opacity: 0;
+    transform: translate3d(8px, 4px, 0) scale(0.995);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes uiRowEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(-6px, 4px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes uiBarGrowX {
+  0% {
+    transform: scaleX(0.06);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes uiIconFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+.animate-tab-panel {
+  animation: uiTabPanelSlide 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-row-enter {
+  animation: uiRowEnter 230ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-bar-grow {
+  transform-origin: left center;
+  animation: uiBarGrowX 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-icon-float {
+  animation: uiIconFloat 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Automatic gentle cascade for cards & grid children inside workspace */
+.page-transition-stage main .grid > div,
+main .grid > div.bg-white,
+main section.bg-white {
+  animation: uiCardRevealUp 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+main .grid > div:nth-child(2) {
+  animation-delay: 45ms;
+}
+main .grid > div:nth-child(3) {
+  animation-delay: 90ms;
+}
+main .grid > div:nth-child(4) {
+  animation-delay: 135ms;
+}
+main .grid > div:nth-child(5) {
+  animation-delay: 180ms;
+}
+main .grid > div:nth-child(6) {
+  animation-delay: 225ms;
+}
+
+/* Smooth table row hover response & soft entrance */
+main tbody tr,
+div.fixed tbody tr {
+  animation: uiRowEnter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transition: background-color 150ms ease, transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+main tbody tr:nth-child(2) { animation-delay: 20ms; }
+main tbody tr:nth-child(3) { animation-delay: 40ms; }
+main tbody tr:nth-child(4) { animation-delay: 60ms; }
+main tbody tr:nth-child(5) { animation-delay: 80ms; }
+main tbody tr:nth-child(6) { animation-delay: 100ms; }
+main tbody tr:nth-child(7) { animation-delay: 120ms; }
+main tbody tr:nth-child(8) { animation-delay: 140ms; }
+
+/* Subtle icon well hover reaction inside cards */
+main .bg-white .p-2.rounded-xl svg,
+main .bg-white .p-2\.5.rounded-xl svg,
+main .bg-white .p-2.rounded-lg svg,
+main .bg-white .p-1\.5.rounded-md svg {
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+main .bg-white:hover .p-2.rounded-xl svg,
+main .bg-white:hover .p-2\.5.rounded-xl svg,
+main .bg-white:hover .p-2.rounded-lg svg,
+main .bg-white:hover .p-1\.5.rounded-md svg {
+  transform: scale(1.08) rotate(-3deg);
+}
+
+/* Smooth modal panel container sizing transitions */
+div.fixed .rounded-2xl {
+  transition: max-width 220ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 220ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .page-transition-forward,
-  .page-transition-backward {
+  .page-transition-backward,
+  .animate-in,
+  .animate-tab-panel,
+  .animate-row-enter,
+  .animate-bar-grow,
+  .animate-icon-float,
+  .page-transition-stage main .grid > div,
+  main .grid > div.bg-white,
+  main section.bg-white,
+  main tbody tr,
+  div.fixed tbody tr {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
     filter: none !important;
   }
+  button:not(:disabled),
+  button:not(:disabled):hover,
+  button:not(:disabled):active,
+  button:not(:disabled) svg {
+    transition: none !important;
+    transform: none !important;
+  }
   .page-transition-beam {
     display: none !important;
+  }
+}
+
+@media print {
+  .animate-in,
+  .animate-tab-panel,
+  .animate-row-enter,
+  .animate-bar-grow,
+  .animate-icon-float,
+  main tbody tr {
+    animation: none !important;
+    transform: none !important;
   }
 }
 

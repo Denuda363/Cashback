@@ -949,6 +949,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             )}
 
             {/* ===============================================================
+             * ACTIVE SETTINGS SECTION (Animated Tab Switch)
+             * =============================================================== */}
+            <div key={activeSection} className="animate-tab-panel space-y-6">
+            {/* ===============================================================
              * SECTION 1: ATURAN CASHBACK
              * =============================================================== */}
             {activeSection === 'rules' && hasRulesSection && (
@@ -3095,6 +3099,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 )}
               </div>
             )}
+            </div>
 
             {/* Bottom Action Strip */}
             <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">

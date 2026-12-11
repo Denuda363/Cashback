@@ -158,7 +158,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         
         {/* Card 1: Total Cashback */}
-        <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-5 shadow-xs flex flex-col justify-between min-w-0">
+        <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-5 shadow-xs flex flex-col justify-between min-w-0 hover:-translate-y-0.5 transition-all duration-200">
           <div>
             <div className="flex items-center justify-between gap-1">
               <span className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">Total Cashback</span>
@@ -184,7 +184,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
         </div>
 
         {/* Card 2: Total Omset Pembelian */}
-        <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-5 shadow-xs flex flex-col justify-between min-w-0">
+        <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-5 shadow-xs flex flex-col justify-between min-w-0 hover:-translate-y-0.5 transition-all duration-200">
           <div>
             <div className="flex items-center justify-between gap-1">
               <span className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">Total Omset</span>
@@ -210,7 +210,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
         </div>
 
         {/* Card 3: Konsumen Unik & Loyalitas */}
-        <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-5 shadow-xs flex flex-col justify-between min-w-0">
+        <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-5 shadow-xs flex flex-col justify-between min-w-0 hover:-translate-y-0.5 transition-all duration-200">
           <div>
             <div className="flex items-center justify-between gap-1">
               <span className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">Total Konsumen</span>
@@ -243,7 +243,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
         </div>
 
         {/* Card 4: Status Klaim & Pencairan */}
-        <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-5 shadow-xs flex flex-col justify-between min-w-0">
+        <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-5 shadow-xs flex flex-col justify-between min-w-0 hover:-translate-y-0.5 transition-all duration-200">
           <div>
             <div className="flex items-center justify-between gap-1">
               <span className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">Pencairan Dana</span>
@@ -416,7 +416,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                     {/* Visual bar */}
                     <div className="w-full h-2.5 sm:h-3 bg-slate-100 rounded-full overflow-hidden flex">
                       <div 
-                        className="h-full bg-emerald-600 rounded-full transition-all duration-300"
+                        className="h-full bg-emerald-600 rounded-full transition-all duration-300 animate-bar-grow"
                         style={{ width: `${Math.max(5, percentage)}%` }}
                         title={`Cashback: ${formatRupiah(m.cashback)}`}
                       />
@@ -563,7 +563,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
             {top3Customers.map((cust, idx) => (
               <div
                 key={cust.customerCode || `${cust.customerName}_${idx}`}
-                className="flex items-center justify-between gap-2 p-2.5 sm:p-3 rounded-lg border border-slate-100 bg-slate-50/70 hover:bg-slate-50 transition-colors"
+                className="flex items-center justify-between gap-2 p-2.5 sm:p-3 rounded-lg border border-slate-100 bg-slate-50/70 hover:bg-slate-50 hover:-translate-y-0.5 transition-all duration-200 animate-row-enter"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div

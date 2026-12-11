@@ -771,7 +771,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 animate-in fade-in duration-150">
       <div
         className={`bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-h-[94vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150 transition-all ${
           entryMode === 'batch' && !editingInvoice ? 'max-w-6xl' : 'max-w-2xl'
@@ -854,10 +854,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
          * MODE A: SINGLE INVOICE INPUT / EDIT
          * =============================================================== */}
         {(entryMode === 'single' || Boolean(editingInvoice)) && (
-          <form onSubmit={handleSingleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+          <form onSubmit={handleSingleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden animate-tab-panel">
             <div className="p-4 sm:p-6 overflow-y-auto space-y-5 flex-1 text-xs bg-slate-50/40">
               {error && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2 font-medium">
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2 font-medium animate-in fade-in slide-in-from-top-2 duration-150">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{error}</span>
                 </div>
@@ -1390,11 +1390,11 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         {entryMode === 'batch' && !editingInvoice && (
           <form
             onSubmit={handleBatchSubmit}
-            className="flex flex-col flex-1 min-h-0 text-xs overflow-hidden"
+            className="flex flex-col flex-1 min-h-0 text-xs overflow-hidden animate-tab-panel"
           >
             <div className="p-3.5 sm:p-5 overflow-y-auto space-y-4 flex-1 bg-slate-50/40">
               {error && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2 font-medium">
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2 font-medium animate-in fade-in slide-in-from-top-2 duration-150">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{error}</span>
                 </div>
@@ -1580,7 +1580,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                     {/* Active Customer Form Card */}
                     <section
                       key={group.groupId}
-                      className="bg-white border border-slate-200 rounded-b-xl rounded-tr-xl overflow-visible"
+                      className="bg-white border border-slate-200 rounded-b-xl rounded-tr-xl overflow-visible animate-tab-panel"
                     >
                       {/* Group Customer Header */}
                       <div className="p-3.5 sm:p-4 border-b border-slate-200 bg-slate-50/70 rounded-tr-xl space-y-3">
@@ -1670,7 +1670,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                             </div>
 
                             {openGroupDropdownId === group.groupId && suggestions.length > 0 && (
-                              <div className="absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-52 overflow-y-auto divide-y divide-slate-100">
+                              <div className="absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-52 overflow-y-auto divide-y divide-slate-100 animate-in fade-in slide-in-from-top-2 duration-150">
                                 <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                                   Pilih Master Konsumen
                                 </div>
@@ -1771,7 +1771,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                           return (
                             <div
                               key={row.rowId}
-                              className={`p-3 lg:px-3.5 lg:py-2.5 transition-colors ${
+                              className={`p-3 lg:px-3.5 lg:py-2.5 transition-colors animate-row-enter ${
                                 untouched ? 'bg-slate-50/35' : 'bg-white hover:bg-slate-50/50'
                               }`}
                             >

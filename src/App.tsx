@@ -3097,7 +3097,7 @@ export default function App() {
             key={`${effectiveActiveTab}-${navTransition.key}`}
             className={
               navTransition.key === 0
-                ? ''
+                ? 'animate-tab-panel'
                 : navTransition.direction === 'forward'
                 ? 'page-transition-forward'
                 : 'page-transition-backward'

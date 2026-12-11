@@ -260,11 +260,11 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
 
       {/* Podium Section for Top 3 */}
       {top1 && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div key={`podium-${periodFilter}`} className="grid grid-cols-1 md:grid-cols-3 gap-4 animate-tab-panel">
           
           {/* Rank 2 (Silver) */}
           {top2 ? (
-            <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col justify-between order-2 md:order-1 relative overflow-hidden">
+            <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col justify-between order-2 md:order-1 relative overflow-hidden hover:-translate-y-0.5 transition-all duration-200">
               <div className="absolute top-0 right-0 w-24 h-24 bg-slate-100 rounded-full -mr-8 -mt-8 pointer-events-none" />
               <div>
                 <div className="flex items-center justify-between mb-3">
@@ -315,8 +315,8 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
           ) : <div className="order-2 md:order-1" />}
 
           {/* Rank 1 (Gold) - Elevated Visual Anchor */}
-          <div className="bg-white rounded-xl border-2 border-amber-300 p-5 flex flex-col justify-between order-1 md:order-2 shadow-sm relative overflow-hidden bg-gradient-to-b from-amber-50/40 to-white">
-            <div className="absolute top-2 right-2 text-amber-400">
+          <div className="bg-white rounded-xl border-2 border-amber-300 p-5 flex flex-col justify-between order-1 md:order-2 shadow-sm relative overflow-hidden bg-gradient-to-b from-amber-50/40 to-white hover:-translate-y-0.5 transition-all duration-200">
+            <div className="absolute top-2 right-2 text-amber-400 animate-icon-float">
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
@@ -325,7 +325,7 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
                   #1
                 </div>
                 <span className="text-xs font-bold text-amber-800 flex items-center gap-1 bg-amber-100/80 px-2.5 py-1 rounded-md">
-                  <Crown className="w-4 h-4 text-amber-600" /> Juara 1 Utama
+                  <Crown className="w-4 h-4 text-amber-600 animate-icon-float" /> Juara 1 Utama
                 </span>
               </div>
               <h2 className="text-lg font-extrabold text-slate-900">{top1.customerName}</h2>
@@ -367,7 +367,7 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
 
           {/* Rank 3 (Bronze) */}
           {top3 ? (
-            <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col justify-between order-3 relative overflow-hidden">
+            <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col justify-between order-3 relative overflow-hidden hover:-translate-y-0.5 transition-all duration-200">
               <div className="absolute top-0 right-0 w-24 h-24 bg-amber-50 rounded-full -mr-8 -mt-8 pointer-events-none" />
               <div>
                 <div className="flex items-center justify-between mb-3">
@@ -619,7 +619,7 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
                         <div className="space-y-1">
                           <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                             <div
-                              className={`h-full rounded-full ${
+                              className={`h-full rounded-full animate-bar-grow ${
                                 isTop3 ? 'bg-amber-500' : 'bg-emerald-600'
                               }`}
                               style={{ width: `${Math.max(8, percentOfTop)}%` }}

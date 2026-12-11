@@ -336,7 +336,7 @@ export const DisbursementProgressChart: React.FC<DisbursementProgressChartProps>
       </div>
 
       {isExpanded && (
-        <div className="space-y-3.5 pt-1 border-t border-slate-100">
+        <div className="space-y-3.5 pt-1 border-t border-slate-100 animate-tab-panel">
           {/* Progress Gauge + Stacked Bar + Quick Breakdown */}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center pt-2">
             {/* Circular Progress Gauge */}
@@ -420,14 +420,14 @@ export const DisbursementProgressChart: React.FC<DisbursementProgressChartProps>
                 <div className="h-3 w-full bg-amber-100 rounded-full overflow-hidden flex">
                   {fullBarPct > 0 && (
                     <div
-                      className="h-full bg-emerald-600 transition-all duration-500"
+                      className="h-full bg-emerald-600 transition-all duration-500 animate-bar-grow"
                       style={{ width: `${Math.min(100, fullBarPct)}%` }}
                       title={`Sudah Cair Lunas: ${fullyDisbursedCustomersCount} konsumen`}
                     />
                   )}
                   {partialBarPct > 0 && (
                     <div
-                      className="h-full bg-blue-500 transition-all duration-500"
+                      className="h-full bg-blue-500 transition-all duration-500 animate-bar-grow"
                       style={{ width: `${Math.min(100 - fullBarPct, partialBarPct)}%` }}
                       title={`Sebagian Cair: ${partialDisbursedCustomersCount} konsumen`}
                     />
