@@ -1628,6 +1628,140 @@ export default function App() {
     }
   };
 
+  // Batch Save Multiple Invoices Handler (Admin Only)
+  const handleSaveInvoicesBatch = async (
+    invoicesData: Array<Omit<Invoice, 'id' | 'createdAt'>>
+  ) => {
+    if (appRole !== 'admin') {
+      showToast('Akses ditolak: perubahan data faktur hanya untuk Mode Admin.');
+      return;
+    }
+    if (!invoicesData || invoicesData.length === 0) return;
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    // 1. Build new/upgraded master customers safely without duplicates across the batch
+    let workingCustomers = [...customers];
+    const changedCustomersMap = new Map<string, CustomerMaster>();
+
+    for (let i = 0; i < invoicesData.length; i++) {
+      const item = invoicesData[i];
+      const cleanTargetName = normalizeCustomerName(item.customerName);
+      if (cleanTargetName) {
+        suppressedCustomerNamesRef.current.delete(cleanTargetName);
+      }
+
+      const targetNormPhone = isValidRealPhone(item.customerPhone)
+        ? normalizePhone(item.customerPhone)
+        : '';
+
+      const existingCust =
+        workingCustomers.find((c) => normalizeCustomerName(c.name) === cleanTargetName) ||
+        (targetNormPhone
+          ? workingCustomers.find(
+              (c) => isValidRealPhone(c.phone) && normalizePhone(c.phone) === targetNormPhone
+            )
+          : undefined);
+
+      if (!existingCust) {
+        const nextCode = getNextCustomerCode(workingCustomers);
+        const newCust: CustomerMaster = {
+          id: `cust-${nowMs}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+          customerCode: nextCode,
+          name: item.customerName.trim().replace(/\s+/g, ' '),
+          phone: item.customerPhone.trim(),
+          email: item.customerEmail,
+          preferredPayoutMethod: item.payoutMethod,
+          joinedDate: item.date,
+          createdAt: nowIso,
+          isActive: true,
+        };
+        workingCustomers = [...workingCustomers, newCust];
+        changedCustomersMap.set(newCust.id, newCust);
+      } else if (!isValidRealPhone(existingCust.phone) && isValidRealPhone(item.customerPhone)) {
+        const upgradedCust: CustomerMaster = {
+          ...existingCust,
+          phone: item.customerPhone.trim(),
+          email: existingCust.email || item.customerEmail,
+        };
+        workingCustomers = workingCustomers.map((c) =>
+          c.id === existingCust.id ? upgradedCust : c
+        );
+        changedCustomersMap.set(upgradedCust.id, upgradedCust);
+      }
+    }
+
+    if (changedCustomersMap.size > 0) {
+      setCustomers(workingCustomers);
+      saveStoredCustomers(workingCustomers);
+      await batchUpdateCustomersInFirestore(Array.from(changedCustomersMap.values())).catch((err) =>
+        console.warn('Firestore batch customer sync:', err)
+      );
+    }
+
+    // 2. Create all Invoice documents in one batch
+    const newInvoices: Invoice[] = invoicesData.map((data, idx) => ({
+      ...data,
+      id: `inv-${nowMs}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date(nowMs + idx).toISOString(),
+    }));
+
+    const updatedInvoices = [...newInvoices, ...invoices];
+    setInvoices(updatedInvoices);
+    saveStoredInvoices(updatedInvoices);
+    await batchUpdateInvoicesInFirestore(newInvoices).catch((err) =>
+      console.warn('Firestore batch invoice add:', err)
+    );
+
+    // 3. Clear conflicting customer-level benefit overrides if explicit benefit differs
+    const nextOverrides = { ...(settings.customerBenefitOverrides || {}) };
+    let overridesChanged = false;
+    for (const item of invoicesData) {
+      const cleanName = normalizeCustomerName(item.customerName);
+      const existingOverride = cleanName ? nextOverrides[cleanName] : undefined;
+      if (cleanName && existingOverride && item.benefitType && existingOverride !== item.benefitType) {
+        delete nextOverrides[cleanName];
+        overridesChanged = true;
+      }
+    }
+    if (overridesChanged) {
+      const nextSettings: CashbackSettings = {
+        ...settings,
+        customerBenefitOverrides: nextOverrides,
+      };
+      setSettings(nextSettings);
+      saveStoredSettings(nextSettings);
+      await saveSettingsToFirestore(nextSettings).catch((err) =>
+        console.warn('Sync batch override cleanup:', err)
+      );
+    }
+
+    // 4. Send summary notification across devices
+    const totalBelanja = newInvoices.reduce((sum, inv) => sum + (Number(inv.purchaseAmount) || 0), 0);
+    const totalCashback = newInvoices.reduce((sum, inv) => sum + (Number(inv.cashbackAmount) || 0), 0);
+    const uniqueNames = Array.from(new Set(newInvoices.map((inv) => inv.customerName)));
+    const namePreview =
+      uniqueNames.length <= 2
+        ? uniqueNames.join(', ')
+        : `${uniqueNames.slice(0, 2).join(', ')} +${uniqueNames.length - 2} lainnya`;
+
+    pushTransactionNotification({
+      type: 'invoice_created',
+      title: `Input Masal ${newInvoices.length} Faktur Baru`,
+      message: `${newInvoices.length} faktur (${namePreview}) senilai total ${formatRupiah(totalBelanja)} · Cashback ${formatRupiah(totalCashback)}.`,
+      invoiceNumber:
+        newInvoices.length === 1
+          ? newInvoices[0].invoiceNumber
+          : `${newInvoices[0].invoiceNumber}..(+${newInvoices.length - 1})`,
+      amount: totalCashback,
+      actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
+      targetTab: 'invoices',
+    });
+
+    showToast(`${newInvoices.length} faktur berhasil disimpan sekaligus ke Firebase Cloud.`);
+  };
+
   // Manual toggle benefit package directly from Rekap Faktur (Admin Only)
   const handleUpdateInvoiceBenefit = async (invoice: Invoice, nextBenefit: CustomerBenefitType) => {
     if (appRole !== 'admin') {
@@ -3400,6 +3534,7 @@ export default function App() {
               setEditingInvoice(null);
             }}
             onSave={handleSaveInvoice}
+            onSaveBatch={handleSaveInvoicesBatch}
             editingInvoice={editingInvoice}
             settings={settings}
             existingInvoices={invoices}
