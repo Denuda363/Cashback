@@ -29,6 +29,8 @@ const CLOCK_STYLE_KEY = 'cashback_clock_style_v1';
 const ACTIVE_TAB_KEY = 'cashback_app_active_tab_v1';
 const DISBURSEMENT_DRAFTS_KEY = 'cashback_app_disbursement_drafts_v1';
 const OPEN_DISBURSEMENT_KEY = 'cashback_app_open_disbursement_v1';
+const INVOICE_INPUT_DRAFT_KEY = 'cashback_app_invoice_input_draft_v1';
+const OPEN_NEW_INVOICE_MODAL_KEY = 'cashback_app_open_new_invoice_v1';
 const DISBURSEMENT_OFFICER_KEY = 'cashback_app_disbursement_officer_v1';
 const APP_ROLE_KEY = 'cashback_app_role_v1';
 const IS_SUPERUSER_KEY = 'cashback_app_is_superuser_v1';
@@ -438,6 +440,115 @@ export function clearOpenDisbursementTarget(): void {
   }
 }
 
+export interface InvoiceBatchRowDraft {
+  rowId: string;
+  invoiceNumber: string;
+  date: string;
+  itemsDescription: string;
+  purchaseAmount: number;
+  purchaseAmountInput: string;
+  isCustomRate: boolean;
+  customRate: number;
+  benefitType: CustomerBenefitType;
+  claimStatus: 'pending' | 'ready' | 'disbursed';
+  disbursedDate: string;
+  notes: string;
+}
+
+export interface InvoiceBatchGroupDraft {
+  groupId: string;
+  selectedMasterCustomerId: string | null;
+  customerSearchQuery: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
+  category: string;
+  rows: InvoiceBatchRowDraft[];
+}
+
+export interface InvoiceInputDraft {
+  entryMode: 'single' | 'batch';
+  single: {
+    invoiceNumber: string;
+    date: string;
+    selectedMasterCustomerId: string | null;
+    customerSearchQuery: string;
+    customerName: string;
+    customerPhone: string;
+    customerEmail: string;
+    category: string;
+    itemsDescription: string;
+    purchaseAmount: number;
+    purchaseAmountInput: string;
+    isCustomRate: boolean;
+    customRate: number;
+    claimStatus: 'pending' | 'ready' | 'disbursed';
+    disbursedDate: string;
+    notes: string;
+    benefitType: CustomerBenefitType;
+    getParcel: boolean;
+  };
+  batch: {
+    batchDefaultDate: string;
+    batchDefaultBenefit: CustomerBenefitType;
+    batchDefaultStatus: 'pending' | 'ready' | 'disbursed';
+    activeGroupId: string;
+    groups: InvoiceBatchGroupDraft[];
+  };
+  savedYmd: string;
+  updatedAt: number;
+}
+
+export function loadInvoiceInputDraft(): InvoiceInputDraft | null {
+  try {
+    const raw = localStorage.getItem(INVOICE_INPUT_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !parsed.single || !parsed.batch) {
+      return null;
+    }
+    return parsed as InvoiceInputDraft;
+  } catch {
+    return null;
+  }
+}
+
+export function saveInvoiceInputDraft(draft: InvoiceInputDraft): void {
+  try {
+    localStorage.setItem(INVOICE_INPUT_DRAFT_KEY, JSON.stringify(draft));
+  } catch (e) {
+    console.warn('Failed to save invoice input draft:', e);
+  }
+}
+
+export function clearInvoiceInputDraft(): void {
+  try {
+    localStorage.removeItem(INVOICE_INPUT_DRAFT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadOpenNewInvoiceModal(): boolean {
+  try {
+    return localStorage.getItem(OPEN_NEW_INVOICE_MODAL_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveOpenNewInvoiceModal(isOpen: boolean): void {
+  try {
+    if (isOpen) {
+      localStorage.setItem(OPEN_NEW_INVOICE_MODAL_KEY, 'true');
+    } else {
+      localStorage.removeItem(OPEN_NEW_INVOICE_MODAL_KEY);
+    }
+  } catch (e) {
+    console.warn('Failed to save open invoice modal state:', e);
+  }
+}
+
 export function loadStoredNavPosition(): NavPosition {
   try {
     const raw = localStorage.getItem(NAV_POSITION_KEY);
@@ -753,6 +864,8 @@ export function wipeAllLocalData(): void {
     localStorage.removeItem(NOTIF_READ_IDS_KEY);
     localStorage.removeItem(DISBURSEMENT_DRAFTS_KEY);
     localStorage.removeItem(OPEN_DISBURSEMENT_KEY);
+    localStorage.removeItem(INVOICE_INPUT_DRAFT_KEY);
+    localStorage.removeItem(OPEN_NEW_INVOICE_MODAL_KEY);
   } catch (e) {
     console.error('Failed to wipe local data', e);
   }

@@ -24,6 +24,8 @@ import {
   saveOpenDisbursementTarget,
   clearOpenDisbursementTarget,
   clearAllDisbursementDrafts,
+  loadOpenNewInvoiceModal,
+  saveOpenNewInvoiceModal,
   aggregateCustomerSummaries,
   reconcileMasterCustomersWithInvoices,
   normalizeCustomerName,
@@ -809,11 +811,17 @@ export default function App() {
   }, [isReadyForAutoReconcile, invoices, customers]);
 
   // Modals state
-  const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
+  const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState<boolean>(
+    () => loadStoredAppRole() === 'admin' && loadOpenNewInvoiceModal()
+  );
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerMaster | null>(null);
   const [isSettingsPageOpen, setIsSettingsPageOpen] = useState(false);
+
+  useEffect(() => {
+    saveOpenNewInvoiceModal(appRole === 'admin' && isInvoiceModalOpen && !editingInvoice);
+  }, [appRole, isInvoiceModalOpen, editingInvoice]);
 
   useEffect(() => {
     const resolvedTab =

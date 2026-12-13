@@ -17,6 +17,7 @@ import {
   RefreshCw,
   ArrowDownToLine,
   Shuffle,
+  RotateCcw,
 } from 'lucide-react';
 import {
   CashbackSettings,
@@ -28,11 +29,15 @@ import {
 } from '../types/cashback';
 import { calculateCashback, formatRupiah } from '../utils/cashbackCalculator';
 import {
+  clearInvoiceInputDraft,
   getNextCustomerCode,
   getTodayLocalYmd,
+  InvoiceInputDraft,
   isValidRealPhone,
+  loadInvoiceInputDraft,
   normalizeCustomerName,
   normalizePhone,
+  saveInvoiceInputDraft,
 } from '../utils/storage';
 
 interface InvoiceModalProps {
@@ -153,7 +158,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const [isSavingBatch, setIsSavingBatch] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
+  const [isNewDraftReady, setIsNewDraftReady] = useState(false);
+  const [confirmResetDraft, setConfirmResetDraft] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement>(null);
+  const confirmResetTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -162,7 +170,12 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      if (confirmResetTimerRef.current !== null) {
+        window.clearTimeout(confirmResetTimerRef.current);
+      }
+    };
   }, []);
 
   const filterCustomersByQuery = (qRaw: string, maxItems = 10) => {
@@ -272,9 +285,42 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
 
   const initializedSessionRef = useRef<string>('');
 
+  const applyFreshSingleDefaults = (todayStr: string) => {
+    setInvoiceNumber(generateInvoiceNumber());
+    setDate(todayStr);
+    setSelectedMasterCustomer(null);
+    setCustomerSearchQuery('');
+    setCustomerName('');
+    setCustomerPhone('');
+    setCustomerEmail('');
+    setCategory('Elektronik & Gadget');
+    setItemsDescription('');
+    setPurchaseAmount(0);
+    setPurchaseAmountInput('');
+    setIsCustomRate(false);
+    setCustomRate(settings.flatPercentage);
+    setClaimStatus('pending');
+    setDisbursedDate('');
+    setNotes('');
+    setBenefitType('cashback_parcel');
+    setGetParcel(true);
+  };
+
+  const applyFreshBatchDefaults = (todayStr: string) => {
+    setBatchDefaultDate(todayStr);
+    setBatchDefaultBenefit('cashback_parcel');
+    setBatchDefaultStatus('pending');
+    setOpenGroupDropdownId(null);
+    const initialGroup = createCustomerGroup(todayStr, 'cashback_parcel', 'pending', [], 3);
+    setBatchGroups([initialGroup]);
+    setActiveGroupId(initialGroup.groupId);
+  };
+
   useEffect(() => {
     if (!isOpen) {
       initializedSessionRef.current = '';
+      setIsNewDraftReady(false);
+      setConfirmResetDraft(false);
       return;
     }
     const sessionKey = editingInvoice ? `edit:${editingInvoice.id}` : 'new';
@@ -286,6 +332,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     const today = getTodayLocalYmd();
 
     if (editingInvoice) {
+      setIsNewDraftReady(false);
       setEntryMode('single');
       setInvoiceNumber(editingInvoice.invoiceNumber);
       setDate(editingInvoice.date);
@@ -337,40 +384,246 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         setCustomRate(settings.flatPercentage);
       }
     } else {
-      setEntryMode('single');
-      setInvoiceNumber(generateInvoiceNumber());
-      setDate(today);
-      setSelectedMasterCustomer(null);
-      setCustomerSearchQuery('');
-      setCustomerName('');
-      setCustomerPhone('');
-      setCustomerEmail('');
-      setCategory('Elektronik & Gadget');
-      setItemsDescription('');
-      setPurchaseAmount(0);
-      setPurchaseAmountInput('');
-      setIsCustomRate(false);
-      setCustomRate(settings.flatPercentage);
-      setClaimStatus('pending');
-      setDisbursedDate('');
-      setNotes('');
-      setBenefitType('cashback_parcel');
-      setGetParcel(true);
+      const resolveMasterCustomer = (
+        custId?: string | null,
+        custName?: string
+      ): CustomerMaster | null => {
+        if (custId) {
+          const byId = masterCustomers.find((c) => c.id === custId);
+          if (byId) return byId;
+        }
+        const clean = normalizeCustomerName(custName);
+        if (clean) {
+          return (
+            masterCustomers.find((c) => normalizeCustomerName(c.name) === clean) ||
+            null
+          );
+        }
+        return null;
+      };
 
-      setBatchDefaultDate(today);
-      setBatchDefaultBenefit('cashback_parcel');
-      setBatchDefaultStatus('pending');
-      setOpenGroupDropdownId(null);
-      const initialGroup = createCustomerGroup(today, 'cashback_parcel', 'pending', [], 3);
-      setBatchGroups([initialGroup]);
-      setActiveGroupId(initialGroup.groupId);
+      const savedDraft = loadInvoiceInputDraft();
+      const hasSavedSingleContent = Boolean(
+        savedDraft?.single &&
+          (savedDraft.single.customerName?.trim() ||
+            savedDraft.single.customerPhone?.trim() ||
+            savedDraft.single.customerEmail?.trim() ||
+            savedDraft.single.itemsDescription?.trim() ||
+            Number(savedDraft.single.purchaseAmount) > 0 ||
+            savedDraft.single.notes?.trim() ||
+            savedDraft.single.selectedMasterCustomerId ||
+            savedDraft.single.isCustomRate ||
+            savedDraft.single.claimStatus !== 'pending' ||
+            savedDraft.single.benefitType !== 'cashback_parcel' ||
+            (savedDraft.single.category &&
+              savedDraft.single.category !== 'Elektronik & Gadget'))
+      );
+      const hasSavedBatchContent = Boolean(
+        savedDraft?.batch?.groups?.length &&
+          (savedDraft.batch.groups.length > 1 ||
+            savedDraft.batch.groups.some(
+              (g) =>
+                g.customerName?.trim() ||
+                g.customerPhone?.trim() ||
+                g.customerEmail?.trim() ||
+                g.selectedMasterCustomerId ||
+                g.rows?.some(
+                  (r) =>
+                    r.itemsDescription?.trim() ||
+                    r.notes?.trim() ||
+                    Number(r.purchaseAmount) > 0
+                )
+            ))
+      );
+
+      const shouldRestoreDraft = Boolean(
+        savedDraft &&
+          (savedDraft.savedYmd === today ||
+            savedDraft.entryMode === 'batch' ||
+            hasSavedSingleContent ||
+            hasSavedBatchContent)
+      );
+
+      if (shouldRestoreDraft && savedDraft) {
+        setEntryMode(savedDraft.entryMode === 'batch' ? 'batch' : 'single');
+
+        const s = savedDraft.single;
+        const singleBenefit: CustomerBenefitType = s.benefitType || 'cashback_parcel';
+        setInvoiceNumber(s.invoiceNumber || generateInvoiceNumber());
+        setDate(s.date || today);
+        setSelectedMasterCustomer(
+          resolveMasterCustomer(s.selectedMasterCustomerId, s.customerName)
+        );
+        setCustomerSearchQuery(s.customerSearchQuery || '');
+        setCustomerName(s.customerName || '');
+        setCustomerPhone(s.customerPhone || '');
+        setCustomerEmail(s.customerEmail || '');
+        setCategory(s.category || 'Elektronik & Gadget');
+        setItemsDescription(s.itemsDescription || '');
+        setPurchaseAmount(Number(s.purchaseAmount) || 0);
+        setPurchaseAmountInput(s.purchaseAmountInput || '');
+        setIsCustomRate(Boolean(s.isCustomRate));
+        setCustomRate(
+          typeof s.customRate === 'number' ? s.customRate : settings.flatPercentage
+        );
+        setClaimStatus(s.claimStatus || 'pending');
+        setDisbursedDate(s.disbursedDate || '');
+        setNotes(s.notes || '');
+        setBenefitType(singleBenefit);
+        setGetParcel(
+          typeof s.getParcel === 'boolean'
+            ? s.getParcel
+            : singleBenefit !== 'cashback_only'
+        );
+
+        const b = savedDraft.batch;
+        const bDate = b.batchDefaultDate || today;
+        const bBenefit: CustomerBenefitType = b.batchDefaultBenefit || 'cashback_parcel';
+        const bStatus: ClaimStatus = b.batchDefaultStatus || 'pending';
+        setBatchDefaultDate(bDate);
+        setBatchDefaultBenefit(bBenefit);
+        setBatchDefaultStatus(bStatus);
+        setOpenGroupDropdownId(null);
+
+        if (Array.isArray(b.groups) && b.groups.length > 0) {
+          const restoredGroups: BatchCustomerGroup[] = b.groups.map((g, gIdx) => {
+            const restoredRows: BatchInvoiceRow[] =
+              Array.isArray(g.rows) && g.rows.length > 0
+                ? g.rows.map((r, rIdx) => ({
+                    rowId:
+                      r.rowId ||
+                      `row-${Date.now()}-${gIdx}-${rIdx}-${Math.random().toString(36).slice(2, 6)}`,
+                    invoiceNumber: r.invoiceNumber || '',
+                    date: r.date || bDate,
+                    itemsDescription: r.itemsDescription || '',
+                    purchaseAmount: Number(r.purchaseAmount) || 0,
+                    purchaseAmountInput: r.purchaseAmountInput || '',
+                    isCustomRate: Boolean(r.isCustomRate),
+                    customRate:
+                      typeof r.customRate === 'number'
+                        ? r.customRate
+                        : settings.flatPercentage,
+                    benefitType: r.benefitType || bBenefit,
+                    claimStatus: r.claimStatus || bStatus,
+                    disbursedDate: r.disbursedDate || '',
+                    notes: r.notes || '',
+                  }))
+                : createBatchRows(1, bDate, bBenefit, bStatus, new Set());
+            return {
+              groupId:
+                g.groupId ||
+                `grp-${Date.now()}-${gIdx}-${Math.random().toString(36).slice(2, 6)}`,
+              selectedMasterCustomer: resolveMasterCustomer(
+                g.selectedMasterCustomerId,
+                g.customerName
+              ),
+              customerSearchQuery: g.customerSearchQuery || '',
+              customerName: g.customerName || '',
+              customerPhone: g.customerPhone || '',
+              customerEmail: g.customerEmail || '',
+              category: g.category || 'Elektronik & Gadget',
+              rows: restoredRows,
+            };
+          });
+          setBatchGroups(restoredGroups);
+          const hasSavedActiveGroup = restoredGroups.some(
+            (g) => g.groupId === b.activeGroupId
+          );
+          setActiveGroupId(
+            hasSavedActiveGroup ? b.activeGroupId : restoredGroups[0].groupId
+          );
+        } else {
+          applyFreshBatchDefaults(today);
+        }
+      } else {
+        setEntryMode('single');
+        applyFreshSingleDefaults(today);
+        applyFreshBatchDefaults(today);
+      }
+      setIsNewDraftReady(true);
     }
     setIsQuickAddingCustomer(false);
     setQuickCustomerCity('');
     setIsSearchDropdownOpen(false);
     setIsSavingBatch(false);
+    setConfirmResetDraft(false);
     setError(null);
   }, [editingInvoice, isOpen, settings, masterCustomers]);
+
+  // Continuously persist draft for new invoices so browser refresh never loses typed data
+  useEffect(() => {
+    if (!isOpen || editingInvoice || !isNewDraftReady) return;
+    const draft: InvoiceInputDraft = {
+      entryMode,
+      single: {
+        invoiceNumber,
+        date,
+        selectedMasterCustomerId: selectedMasterCustomer?.id || null,
+        customerSearchQuery,
+        customerName,
+        customerPhone,
+        customerEmail,
+        category,
+        itemsDescription,
+        purchaseAmount,
+        purchaseAmountInput,
+        isCustomRate,
+        customRate,
+        claimStatus,
+        disbursedDate,
+        notes,
+        benefitType,
+        getParcel,
+      },
+      batch: {
+        batchDefaultDate,
+        batchDefaultBenefit,
+        batchDefaultStatus,
+        activeGroupId,
+        groups: batchGroups.map((g) => ({
+          groupId: g.groupId,
+          selectedMasterCustomerId: g.selectedMasterCustomer?.id || null,
+          customerSearchQuery: g.customerSearchQuery,
+          customerName: g.customerName,
+          customerPhone: g.customerPhone,
+          customerEmail: g.customerEmail,
+          category: g.category,
+          rows: g.rows.map((r) => ({ ...r })),
+        })),
+      },
+      savedYmd: getTodayLocalYmd(),
+      updatedAt: Date.now(),
+    };
+    saveInvoiceInputDraft(draft);
+  }, [
+    isOpen,
+    editingInvoice,
+    isNewDraftReady,
+    entryMode,
+    invoiceNumber,
+    date,
+    selectedMasterCustomer,
+    customerSearchQuery,
+    customerName,
+    customerPhone,
+    customerEmail,
+    category,
+    itemsDescription,
+    purchaseAmount,
+    purchaseAmountInput,
+    isCustomRate,
+    customRate,
+    claimStatus,
+    disbursedDate,
+    notes,
+    benefitType,
+    getParcel,
+    batchDefaultDate,
+    batchDefaultBenefit,
+    batchDefaultStatus,
+    batchGroups,
+    activeGroupId,
+  ]);
 
   const handleSelectCustomer = (customer: CustomerMaster) => {
     setSelectedMasterCustomer(customer);
@@ -526,8 +779,73 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       benefitType,
     };
 
+    const isNewInvoice = !editingInvoice;
     onSave(payload, editingInvoice ? editingInvoice.id : undefined);
+    if (isNewInvoice) {
+      setIsNewDraftReady(false);
+      clearInvoiceInputDraft();
+    }
     onClose();
+  };
+
+  const hasSingleDraftData = Boolean(
+    customerName.trim() ||
+      customerPhone.trim() ||
+      customerEmail.trim() ||
+      itemsDescription.trim() ||
+      purchaseAmount > 0 ||
+      notes.trim() ||
+      selectedMasterCustomer ||
+      isCustomRate ||
+      claimStatus !== 'pending' ||
+      benefitType !== 'cashback_parcel' ||
+      category !== 'Elektronik & Gadget'
+  );
+
+  const hasBatchDraftData = Boolean(
+    batchGroups.length > 1 ||
+      batchGroups.some(
+        (g) =>
+          g.customerName.trim() ||
+          g.customerPhone.trim() ||
+          g.customerEmail.trim() ||
+          g.selectedMasterCustomer ||
+          g.rows.some((r) => !isRowUntouched(r))
+      )
+  );
+
+  const handleResetActiveDraft = () => {
+    if (!confirmResetDraft) {
+      setConfirmResetDraft(true);
+      if (confirmResetTimerRef.current !== null) {
+        window.clearTimeout(confirmResetTimerRef.current);
+      }
+      confirmResetTimerRef.current = window.setTimeout(() => {
+        setConfirmResetDraft(false);
+        confirmResetTimerRef.current = null;
+      }, 3500);
+      return;
+    }
+
+    if (confirmResetTimerRef.current !== null) {
+      window.clearTimeout(confirmResetTimerRef.current);
+      confirmResetTimerRef.current = null;
+    }
+
+    const today = getTodayLocalYmd();
+    if (entryMode === 'batch') {
+      applyFreshBatchDefaults(today);
+      if (!hasSingleDraftData) {
+        clearInvoiceInputDraft();
+      }
+    } else {
+      applyFreshSingleDefaults(today);
+      if (!hasBatchDraftData) {
+        clearInvoiceInputDraft();
+      }
+    }
+    setConfirmResetDraft(false);
+    setError(null);
   };
 
   // Batch group & row mutations
@@ -760,6 +1078,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
           onSave(p);
         }
       }
+      setIsNewDraftReady(false);
+      clearInvoiceInputDraft();
       onClose();
     } catch (err) {
       setError(
@@ -810,6 +1130,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   type="button"
                   onClick={() => {
                     setEntryMode('single');
+                    setConfirmResetDraft(false);
                     setError(null);
                   }}
                   className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
@@ -825,6 +1146,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   type="button"
                   onClick={() => {
                     setEntryMode('batch');
+                    setConfirmResetDraft(false);
                     setError(null);
                   }}
                   className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
@@ -1364,21 +1686,48 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               </section>
             </div>
 
-            <div className="px-4 py-3.5 sm:px-6 border-t border-slate-200 bg-white flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs transition-colors flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{editingInvoice ? 'Simpan Perubahan' : 'Simpan Faktur'}</span>
-              </button>
+            <div className="px-4 py-3.5 sm:px-6 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                {!editingInvoice && (
+                  <>
+                    <span className="whitespace-nowrap">Draft tersimpan otomatis</span>
+                    {hasSingleDraftData && (
+                      <>
+                        <span className="text-slate-300">&middot;</span>
+                        <button
+                          type="button"
+                          onClick={handleResetActiveDraft}
+                          className={`inline-flex items-center gap-1 font-semibold transition-colors whitespace-nowrap ${
+                            confirmResetDraft
+                              ? 'text-rose-600 hover:text-rose-700'
+                              : 'text-slate-500 hover:text-rose-600'
+                          }`}
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>{confirmResetDraft ? 'Klik lagi untuk reset' : 'Reset Form'}</span>
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{editingInvoice ? 'Simpan Perubahan' : 'Simpan Faktur'}</span>
+                </button>
+              </div>
             </div>
           </form>
         )}
@@ -2103,7 +2452,25 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 shrink-0">
+              <div className="flex items-center justify-end gap-2 shrink-0 flex-wrap">
+                {hasBatchDraftData ? (
+                  <button
+                    type="button"
+                    onClick={handleResetActiveDraft}
+                    className={`px-3 py-2 text-[11px] font-semibold rounded-lg border transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                      confirmResetDraft
+                        ? 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
+                        : 'bg-white border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-200'
+                    }`}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{confirmResetDraft ? 'Yakin Reset?' : 'Reset Form'}</span>
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-slate-400 mr-1 hidden md:inline whitespace-nowrap">
+                    Draft tersimpan otomatis
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={onClose}
