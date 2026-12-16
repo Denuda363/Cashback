@@ -72,6 +72,22 @@ const totalFont: Partial<ExcelJS.Font> = {
 const RUPIAH_NUM_FMT = '"Rp"#,##0';
 const PERCENT_NUM_FMT = '0.0%';
 
+export const MAX_EXCEL_FILE_BYTES = 10 * 1024 * 1024; // 10 MB guard against oversized Excel payloads
+export const MAX_EXCEL_IMPORT_ROWS = 5000;
+
+/**
+ * Neutralizes leading spreadsheet formula triggers (=, +, -, @, tab, CR)
+ * on untrusted text strings so exported/imported workbooks cannot execute formulas.
+ */
+export function sanitizeSpreadsheetCellText(value?: string | null): string {
+  if (!value) return '';
+  const trimmed = String(value);
+  if (/^[=+\-@\t\r]/.test(trimmed)) {
+    return `'${trimmed}`;
+  }
+  return trimmed;
+}
+
 /**
  * Extracts pure base64 data and image extension from a data URL or raw base64 string
  */
@@ -238,7 +254,7 @@ export function populateTandaTerimaSheet(
 
     const row = ws.addRow([
       seqNo,
-      cust.customerName,
+      sanitizeSpreadsheetCellText(cust.customerName),
       cust.totalPurchase || 0,
       colDValue,
       parcelText,
@@ -502,12 +518,12 @@ export async function exportCashbackToExcel(
 
     const row = wsInvoices.addRow([
       idx + 1,
-      inv.invoiceNumber,
+      sanitizeSpreadsheetCellText(inv.invoiceNumber),
       inv.date,
-      inv.customerName,
-      inv.customerPhone,
-      inv.category,
-      inv.itemsDescription || '-',
+      sanitizeSpreadsheetCellText(inv.customerName),
+      sanitizeSpreadsheetCellText(inv.customerPhone),
+      sanitizeSpreadsheetCellText(inv.category),
+      sanitizeSpreadsheetCellText(inv.itemsDescription) || '-',
       inv.purchaseAmount,
       inv.cashbackPercentage / 100, // Stored as decimal (e.g. 0.02)
       { formula: formulaString, result: inv.cashbackAmount },
@@ -515,7 +531,7 @@ export async function exportCashbackToExcel(
       STATUS_LABELS[inv.claimStatus] || inv.claimStatus,
       PAYOUT_LABELS[inv.payoutMethod] || 'Tunai (Cash)',
       inv.disbursedDate || '-',
-      inv.notes || '-',
+      sanitizeSpreadsheetCellText(inv.notes) || '-',
       sigText,
     ]);
     row.height = isInvDisbursed && invSigImage ? 36 : 22;
@@ -1161,6 +1177,9 @@ export interface ParsedImportInvoice {
  * Parses uploaded Excel file into invoice records
  */
 export async function parseInvoicesFromExcel(file: File): Promise<ParsedImportInvoice[]> {
+  if (file.size > MAX_EXCEL_FILE_BYTES) {
+    throw new Error('Ukuran file Excel melebihi batas aman maksimal 10 MB.');
+  }
   const arrayBuffer = await file.arrayBuffer();
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(arrayBuffer);
@@ -1171,6 +1190,7 @@ export async function parseInvoicesFromExcel(file: File): Promise<ParsedImportIn
 
   ws.eachRow((row, rowNumber) => {
     if (rowNumber === 1) return; // Skip header
+    if (results.length >= MAX_EXCEL_IMPORT_ROWS) return;
 
     const rawInvNum = row.getCell(1).text || String(row.getCell(1).value || '');
     const rawDate = row.getCell(2).text || String(row.getCell(2).value || '');
@@ -1362,6 +1382,9 @@ export async function exportCustomerImportTemplate(): Promise<void> {
  * Parses uploaded Excel file into CustomerMaster records
  */
 export async function parseCustomersFromExcel(file: File): Promise<ParsedImportCustomer[]> {
+  if (file.size > MAX_EXCEL_FILE_BYTES) {
+    throw new Error('Ukuran file Excel melebihi batas aman maksimal 10 MB.');
+  }
   const arrayBuffer = await file.arrayBuffer();
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(arrayBuffer);
@@ -1372,6 +1395,7 @@ export async function parseCustomersFromExcel(file: File): Promise<ParsedImportC
 
   ws.eachRow((row, rowNumber) => {
     if (rowNumber === 1) return; // Skip header
+    if (results.length >= MAX_EXCEL_IMPORT_ROWS) return;
 
     // Detect if column 1 is 'No' sequence or 'Kode Konsumen'
     const col1Val = row.getCell(1).text || String(row.getCell(1).value || '');

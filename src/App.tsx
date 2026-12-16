@@ -57,8 +57,12 @@ import {
   saveStoredActivationCodes,
   checkFeatureAccess,
   isLicenseValidForConfig,
+  purgeAllSensitiveBrowserStorage,
+  isLegacyDefaultPinOrPass,
   AppBackupData
 } from './utils/storage';
+import { hashSecretPbkdf2 } from './utils/cryptoAuth';
+import { User } from 'firebase/auth';
 import {
   loadStoredErrorLogs,
   saveStoredErrorLogs,
@@ -85,6 +89,7 @@ import {
   AppErrorStatus,
   AppRole,
   AppTheme,
+  AuthorizedStaffRecord,
   ClaimStatus,
   ClockStyle,
   DeveloperConfig,
@@ -98,6 +103,7 @@ import {
   CustomerBenefitType,
   PackagePurchaseRequest,
   RedeemedLicense,
+  ServerAccessRole,
   TransactionNotification,
   TransactionNotificationType,
 } from './types/cashback';
@@ -136,6 +142,12 @@ import {
   testFirestoreConnection,
   ensureFirestoreTablesExist,
   forceSyncAllToFirestore,
+  onAuthUserChanged,
+  logoutUser,
+  resolveUserServerAccess,
+  subscribeFirestoreAuthorizedStaff,
+  saveAuthorizedStaffToFirestore,
+  deleteAuthorizedStaffFromFirestore,
   subscribeFirestoreInvoices,
   subscribeFirestoreCustomers,
   subscribeFirestoreSettings,
@@ -175,8 +187,6 @@ import {
   deleteAllInvoicesFromFirestore,
   deleteAllCancelRequestsFromFirestore,
   restoreBackupToFirestore,
-  FIRESTORE_DATABASE_ID,
-  FIREBASE_PROJECT_ID,
 } from './services/firebase';
 
 const TAB_ORDER: ActiveTab[] = [
@@ -256,9 +266,41 @@ export default function App() {
   const deviceNotifEnabledRef = useRef<boolean>(deviceNotifEnabled);
   const isDeviceOsNotifAllowedRef = useRef<boolean>(true);
 
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [serverAccessRole, setServerAccessRole] = useState<ServerAccessRole | null>(null);
+  const [isOwnerVerified, setIsOwnerVerified] = useState<boolean>(false);
+  const [authorizedStaffList, setAuthorizedStaffList] = useState<AuthorizedStaffRecord[]>([]);
+
   useEffect(() => {
     deviceNotifEnabledRef.current = deviceNotifEnabled;
   }, [deviceNotifEnabled]);
+
+  useEffect(() => {
+    let active = true;
+    const unsubAuth = onAuthUserChanged((user) => {
+      if (!active) return;
+      setAuthUser(user);
+      if (!user) {
+        setServerAccessRole(null);
+        setIsOwnerVerified(false);
+        return;
+      }
+      void resolveUserServerAccess(user).then((res) => {
+        if (!active) return;
+        if (res.authorized && res.role) {
+          setServerAccessRole(res.role);
+          setIsOwnerVerified(res.isOwner);
+        } else {
+          setServerAccessRole(null);
+          setIsOwnerVerified(false);
+        }
+      });
+    });
+    return () => {
+      active = false;
+      unsubAuth();
+    };
+  }, []);
 
   useEffect(() => {
     setErrorLogCloudSink((log) => saveErrorLogToFirestore(log));
@@ -346,8 +388,11 @@ export default function App() {
     isDeviceOsNotifAllowedRef.current = isFeatureAllowed('med_device_os_notifications');
   }, [developerConfig, validActiveLicense, devBypassActive, activationCodes, hasSyncedActivationCodes]);
 
-  const effectiveIsSuperUser = appRole === 'admin' && isSuperUser && isFeatureAllowed('med_superuser');
-  const isPetugasReadOnly = appRole !== 'admin';
+  const canUseAdminMode = true;
+  const effectiveAppRole: AppRole = appRole === 'admin' ? 'admin' : 'petugas';
+  const effectiveIsSuperUser =
+    effectiveAppRole === 'admin' && isSuperUser && isFeatureAllowed('med_superuser');
+  const isPetugasReadOnly = effectiveAppRole !== 'admin';
 
   const preferredTab: ActiveTab =
     appRole !== 'admin' && activeTab === 'settings' ? 'payout_records' : activeTab;
@@ -463,11 +508,12 @@ export default function App() {
     savePendingNotifications(remaining);
   };
 
-  // Firestore Real-time synchronization lifecycle (always attach listeners immediately)
+  // Firestore Real-time synchronization lifecycle (direct access without mandatory email login)
   useEffect(() => {
     let isMounted = true;
     let invoicesSnapReady = false;
     let customersSnapReady = false;
+    const canReadDeveloperCollections = isDeveloperLoggedIn || serverAccessRole === 'developer';
 
     const markReadyIfBothLoaded = () => {
       if (invoicesSnapReady && customersSnapReady) {
@@ -475,7 +521,6 @@ export default function App() {
       }
     };
 
-    // Attach live real-time listeners unconditionally so offline/slow startups auto-sync upon reconnect
     const unsubInvoices = subscribeFirestoreInvoices(
       (liveInvoices) => {
         if (!isMounted) return;
@@ -588,17 +633,26 @@ export default function App() {
       }
     });
 
-    const unsubActivationCodes = subscribeFirestoreActivationCodes((liveCodes, meta) => {
-      if (!isMounted) return;
-      latestActivationCodesRef.current = liveCodes;
-      setActivationCodes(liveCodes);
-      saveStoredActivationCodes(liveCodes);
-      if ((meta && !meta.fromCache) || liveCodes.length > 0) {
-        setHasSyncedActivationCodes(true);
-        hasSyncedCodesForBackfillRef.current = true;
-        tryBackfillActiveLicenseFromCodes(liveCodes);
-      }
-    });
+    const unsubActivationCodes = canReadDeveloperCollections
+      ? subscribeFirestoreActivationCodes((liveCodes, meta) => {
+          if (!isMounted) return;
+          latestActivationCodesRef.current = liveCodes;
+          setActivationCodes(liveCodes);
+          saveStoredActivationCodes(liveCodes);
+          if ((meta && !meta.fromCache) || liveCodes.length > 0) {
+            setHasSyncedActivationCodes(true);
+            hasSyncedCodesForBackfillRef.current = true;
+            tryBackfillActiveLicenseFromCodes(liveCodes);
+          }
+        })
+      : () => {};
+
+    const unsubAuthorizedStaff = isOwnerVerified
+      ? subscribeFirestoreAuthorizedStaff((liveStaff) => {
+          if (!isMounted) return;
+          setAuthorizedStaffList(liveStaff);
+        })
+      : () => {};
 
     const unsubNotifications = subscribeFirestoreNotifications(
       (liveNotifs, meta) => {
@@ -611,7 +665,6 @@ export default function App() {
           }
         }
 
-        // Merge any not-yet-synced local pending notifications so they never flicker out
         const liveIds = new Set(liveNotifs.map((n) => n.id));
         const stillPending = pendingNotifsRef.current.filter((p) => !liveIds.has(p.id));
         const mergedNotifs = [...stillPending, ...liveNotifs]
@@ -634,7 +687,6 @@ export default function App() {
           if (!alreadySeen && !isFromThisDevice) {
             const createdMs = new Date(n.createdAt).getTime();
             const isRecent = !Number.isNaN(createdMs) && nowMs - createdMs <= 3 * 60 * 1000;
-            // On subsequent real-time updates notify immediately; on initial open also notify if recent (<3 mins)
             if (!isInitialBatch || isRecent) {
               newRemoteNotifs.push(n);
             }
@@ -673,7 +725,6 @@ export default function App() {
         try {
           const res = await ensureFirestoreTablesExist(invoices, customers, settings);
           if (isMounted && res.seededTables.length > 0) {
-            console.log('Tabel Firestore berhasil otomatis dibuat/disinkronkan:', res.seededTables);
             showToastRef.current('Firebase Cloud aktif! Data tersinkronisasi otomatis.');
           }
         } catch (err) {
@@ -686,67 +737,69 @@ export default function App() {
 
     void runConnectivityAndSeed();
 
-    const unsubErrorLogs = subscribeFirestoreErrorLogs((liveLogs, meta) => {
-      if (!isMounted) return;
-      const nowIso = new Date().toISOString();
-      const legacySimId = 'err_manual_test_13m8rjw';
-      let needsLegacySimResolve = false;
+    const unsubErrorLogs = canReadDeveloperCollections
+      ? subscribeFirestoreErrorLogs((liveLogs, meta) => {
+          if (!isMounted) return;
+          const nowIso = new Date().toISOString();
+          const legacySimId = 'err_manual_test_13m8rjw';
+          let needsLegacySimResolve = false;
 
-      const normalizedLive = liveLogs.map((item) => {
-        if (item.id === legacySimId && item.status === 'open') {
-          needsLegacySimResolve = true;
-          return {
-            ...item,
-            status: 'resolved' as AppErrorStatus,
-            developerNote:
-              item.developerNote ||
-              'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
-            resolvedAt: nowIso,
-            resolvedBy: 'Sistem (Perbaikan Diagnostik)',
-          };
-        }
-        return item;
-      });
-
-      if (needsLegacySimResolve) {
-        void updateErrorLogInFirestore(legacySimId, {
-          status: 'resolved',
-          developerNote:
-            'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
-          resolvedAt: nowIso,
-          resolvedBy: 'Sistem (Perbaikan Diagnostik)',
-        }).catch(() => {});
-      }
-
-      const liveIds = new Set(normalizedLive.map((l) => l.id));
-      const nowMs = Date.now();
-      const localUnsynced = loadStoredErrorLogs()
-        .filter((localItem) => {
-          if (liveIds.has(localItem.id)) return false;
-          if (meta?.fromCache) return true;
-          const ageMs = nowMs - new Date(localItem.lastOccurredAt).getTime();
-          return !localItem.isOnline || (!Number.isNaN(ageMs) && ageMs >= 0 && ageMs < 10000);
-        })
-        .map((localItem) =>
-          localItem.id === legacySimId && localItem.status === 'open'
-            ? {
-                ...localItem,
+          const normalizedLive = liveLogs.map((item) => {
+            if (item.id === legacySimId && item.status === 'open') {
+              needsLegacySimResolve = true;
+              return {
+                ...item,
                 status: 'resolved' as AppErrorStatus,
                 developerNote:
-                  localItem.developerNote ||
+                  item.developerNote ||
                   'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
                 resolvedAt: nowIso,
                 resolvedBy: 'Sistem (Perbaikan Diagnostik)',
-              }
-            : localItem
-        );
+              };
+            }
+            return item;
+          });
 
-      const merged = [...localUnsynced, ...normalizedLive]
-        .sort((a, b) => (b.lastOccurredAt || '').localeCompare(a.lastOccurredAt || ''))
-        .slice(0, 150);
-      setErrorLogs(merged);
-      saveStoredErrorLogs(merged);
-    });
+          if (needsLegacySimResolve) {
+            void updateErrorLogInFirestore(legacySimId, {
+              status: 'resolved',
+              developerNote:
+                'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
+              resolvedAt: nowIso,
+              resolvedBy: 'Sistem (Perbaikan Diagnostik)',
+            }).catch(() => {});
+          }
+
+          const liveIds = new Set(normalizedLive.map((l) => l.id));
+          const nowMs = Date.now();
+          const localUnsynced = loadStoredErrorLogs()
+            .filter((localItem) => {
+              if (liveIds.has(localItem.id)) return false;
+              if (meta?.fromCache) return true;
+              const ageMs = nowMs - new Date(localItem.lastOccurredAt).getTime();
+              return !localItem.isOnline || (!Number.isNaN(ageMs) && ageMs >= 0 && ageMs < 10000);
+            })
+            .map((localItem) =>
+              localItem.id === legacySimId && localItem.status === 'open'
+                ? {
+                    ...localItem,
+                    status: 'resolved' as AppErrorStatus,
+                    developerNote:
+                      localItem.developerNote ||
+                      'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
+                    resolvedAt: nowIso,
+                    resolvedBy: 'Sistem (Perbaikan Diagnostik)',
+                  }
+                : localItem
+            );
+
+          const merged = [...localUnsynced, ...normalizedLive]
+            .sort((a, b) => (b.lastOccurredAt || '').localeCompare(a.lastOccurredAt || ''))
+            .slice(0, 150);
+          setErrorLogs(merged);
+          saveStoredErrorLogs(merged);
+        })
+      : () => {};
 
     const handleOnline = () => {
       setIsFirebaseConnected(true);
@@ -774,11 +827,12 @@ export default function App() {
       unsubPurchaseRequests();
       unsubActiveLicense();
       unsubActivationCodes();
+      unsubAuthorizedStaff();
       unsubErrorLogs();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [currentDeviceId]);
+  }, [currentDeviceId, isDeveloperLoggedIn, serverAccessRole, isOwnerVerified]);
 
   // Keep Master Konsumen automatically aligned with real invoice data & deduplicated
   useEffect(() => {
@@ -897,11 +951,90 @@ export default function App() {
     return false;
   };
 
-  const handleDeveloperSuccessLogin = () => {
+  const handleDeveloperSuccessLogin = async (verifiedPassword?: string) => {
     setIsDeveloperLoggedIn(true);
     saveDeveloperSessionActive(true);
     setIsDeveloperConsoleOpen(true);
+    if (
+      verifiedPassword &&
+      (!developerConfig.passwordHash || !developerConfig.passwordSalt) &&
+      !isLegacyDefaultPinOrPass(verifiedPassword)
+    ) {
+      try {
+        const { hashHex, saltHex } = await hashSecretPbkdf2(verifiedPassword);
+        const migrated: DeveloperConfig = {
+          ...developerConfig,
+          password: undefined,
+          passwordHash: hashHex,
+          passwordSalt: saltHex,
+          hasPasswordConfigured: true,
+          updatedAt: new Date().toISOString(),
+        };
+        setDeveloperConfig(migrated);
+        saveStoredDeveloperConfig(migrated);
+        await saveDeveloperConfigToFirestore(migrated);
+      } catch (err) {
+        console.warn('Auto-migrasi hash password Developer:', err);
+      }
+    }
     showToast('Login Developer berhasil. Halaman Kontrol Developer dibuka.');
+  };
+
+  const handleSetupInitialDeveloperPassword = async (username: string, newPassword: string) => {
+    const { hashHex, saltHex } = await hashSecretPbkdf2(newPassword);
+    const nextConfig: DeveloperConfig = {
+      ...developerConfig,
+      username: username.trim() || developerConfig.username || 'Denuda',
+      password: undefined,
+      passwordHash: hashHex,
+      passwordSalt: saltHex,
+      hasPasswordConfigured: true,
+      updatedAt: new Date().toISOString(),
+    };
+    await handleUpdateDeveloperConfig(
+      nextConfig,
+      'Password Developer terenkripsi berhasil disimpan.'
+    );
+  };
+
+  const handleSaveAuthorizedStaff = async (record: AuthorizedStaffRecord) => {
+    await saveAuthorizedStaffToFirestore({
+      ...record,
+      addedBy: record.addedBy || authUser?.email || developerConfig.developerName || 'Owner',
+    });
+    showToast(`Akses Google untuk "${record.email}" (${record.role}) berhasil disimpan.`);
+  };
+
+  const handleDeleteAuthorizedStaff = async (emailId: string) => {
+    await deleteAuthorizedStaffFromFirestore(emailId);
+    showToast(`Akses Google untuk "${emailId}" dihapus.`);
+  };
+
+  const handleGoogleSignOut = async () => {
+    try {
+      await logoutUser();
+    } catch (err) {
+      console.warn('Logout Google warning:', err);
+    }
+    purgeAllSensitiveBrowserStorage();
+    setInvoices([]);
+    setCustomers([]);
+    setCancelRequests([]);
+    setNotifications([]);
+    setPurchaseRequests([]);
+    setActivationCodes([]);
+    setErrorLogs([]);
+    setAuthorizedStaffList([]);
+    setActiveLicense(null);
+    setAppRole('petugas');
+    setIsSuperUser(false);
+    setIsDeveloperLoggedIn(false);
+    setIsDeveloperConsoleOpen(false);
+    setDeveloperBypassLocks(false);
+    setIsSettingsPageOpen(false);
+    setServerAccessRole(null);
+    setIsOwnerVerified(false);
+    showToast('Berhasil keluar dari akun Google dan membersihkan cache sensitif perangkat.');
   };
 
   const handleDeveloperLogout = () => {
@@ -1307,9 +1440,56 @@ export default function App() {
   };
 
   // Role Switch Handlers
-  const handleUnlockAdmin = (level: 'admin' | 'superuser') => {
+  const handleSetupInitialAdminPin = async (newPin: string) => {
+    if (!canUseAdminMode) {
+      throw new Error('Akun Google Anda berstatus Petugas Pencairan. Pembuatan PIN Admin membutuhkan akses Admin.');
+    }
+    const { hashHex, saltHex } = await hashSecretPbkdf2(newPin.trim());
+    const nextSettings: CashbackSettings = {
+      ...settings,
+      adminPin: undefined,
+      adminPinHash: hashHex,
+      adminPinSalt: saltHex,
+      hasAdminPinConfigured: true,
+    };
+    setSettings(nextSettings);
+    saveStoredSettings(nextSettings);
+    await saveSettingsToFirestore(nextSettings);
+    showToast('PIN Admin terenkripsi berhasil dibuat & disimpan.');
+  };
+
+  const handleUnlockAdmin = async (level: 'admin' | 'superuser', verifiedPin?: string) => {
     if (!guardFeature('med_admin_role')) return;
-    const allowSuper = level === 'superuser' && isFeatureAllowed('med_superuser');
+    if (!canUseAdminMode) {
+      showToast('Akun Google Anda berstatus Petugas Pencairan. Akses Mode Admin memerlukan izin Pemilik.');
+      return;
+    }
+
+    if (
+      verifiedPin &&
+      (!settings.adminPinHash || !settings.adminPinSalt) &&
+      !isLegacyDefaultPinOrPass(verifiedPin)
+    ) {
+      try {
+        const { hashHex, saltHex } = await hashSecretPbkdf2(verifiedPin);
+        const migrated: CashbackSettings = {
+          ...settings,
+          adminPin: undefined,
+          adminPinHash: hashHex,
+          adminPinSalt: saltHex,
+          hasAdminPinConfigured: true,
+        };
+        setSettings(migrated);
+        saveStoredSettings(migrated);
+        void saveSettingsToFirestore(migrated).catch(() => {});
+      } catch (err) {
+        console.warn('Auto-migrasi hash PIN Admin:', err);
+      }
+    }
+
+    const allowSuper =
+      (level === 'superuser' || isOwnerVerified || serverAccessRole === 'developer') &&
+      isFeatureAllowed('med_superuser');
     const nextSuper = allowSuper;
     setAppRole('admin');
     saveStoredAppRole('admin');
@@ -2798,13 +2978,21 @@ export default function App() {
       >
         <DeveloperConsolePage
           developerConfig={developerConfig}
+          settings={settings}
+          invoices={invoices}
+          customers={customers}
           purchaseRequests={purchaseRequests}
           activationCodes={activationCodes}
           errorLogs={errorLogs}
+          authorizedStaffList={authorizedStaffList}
+          currentAuthEmail={authUser?.email || null}
+          isOwnerVerified={isOwnerVerified}
           isSavingCloud={isSavingDevConfig}
           developerBypassLocks={developerBypassLocks}
           onToggleBypassLocks={setDeveloperBypassLocks}
           onUpdateConfig={handleUpdateDeveloperConfig}
+          onSaveAuthorizedStaff={handleSaveAuthorizedStaff}
+          onDeleteAuthorizedStaff={handleDeleteAuthorizedStaff}
           onApprovePurchaseRequest={handleApprovePurchaseRequest}
           onRejectPurchaseRequest={handleRejectPurchaseRequest}
           onIssueSingleUseCode={handleIssueSingleUseCode}
@@ -2956,7 +3144,7 @@ export default function App() {
       storeName={settings.companyProfile?.companyName || settings.storeName}
       companyLogoUrl={settings.companyProfile?.logoUrl}
       isFirebaseConnected={isFirebaseConnected}
-      appRole={appRole}
+      appRole={effectiveAppRole}
       isSuperUser={effectiveIsSuperUser}
       onOpenAdminPinModal={() => guardFeature('med_admin_role', () => setIsAdminPinModalOpen(true))}
       onSwitchToPetugas={handleSwitchToPetugas}
@@ -2968,6 +3156,9 @@ export default function App() {
       onOpenNotifications={() =>
         guardFeature('mod_notifications', () => setIsNotificationModalOpen(true))
       }
+      authEmail={authUser?.email || null}
+      serverAccessRole={serverAccessRole}
+      onLogoutGoogle={authUser ? handleGoogleSignOut : undefined}
     >
       {/* Main Viewport Container */}
       <main className={`flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-3.5 sm:py-6 ${receiptInvoice ? 'print:hidden' : ''}`}>
@@ -3601,7 +3792,8 @@ export default function App() {
       <AdminPinModal
         isOpen={isAdminPinModalOpen}
         onClose={() => setIsAdminPinModalOpen(false)}
-        configuredAdminPin={settings.adminPin}
+        settings={settings}
+        onSetupInitialPin={canUseAdminMode ? handleSetupInitialAdminPin : undefined}
         onSuccessUnlock={handleUnlockAdmin}
       />
 
@@ -3711,6 +3903,8 @@ export default function App() {
         isOpen={isDeveloperLoginOpen}
         onClose={() => setIsDeveloperLoginOpen(false)}
         developerConfig={developerConfig}
+        canQuickAccessDeveloper={isOwnerVerified || serverAccessRole === 'developer'}
+        onSetupInitialPassword={handleSetupInitialDeveloperPassword}
         onSuccessLogin={handleDeveloperSuccessLogin}
       />
 

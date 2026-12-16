@@ -20,6 +20,8 @@ import {
   TransactionNotification,
 } from '../types/cashback';
 
+import { maskSensitiveDigits, verifySecretPbkdf2 } from './cryptoAuth';
+
 const INVOICES_KEY = 'cashback_app_invoices_v2';
 const SETTINGS_KEY = 'cashback_app_settings_v2';
 const CUSTOMERS_KEY = 'cashback_app_customers_v1';
@@ -45,7 +47,7 @@ const ACTIVE_LICENSE_KEY = 'cashback_app_active_license_v2';
 const DEVELOPER_SESSION_KEY = 'cashback_app_developer_session_v1';
 const PURCHASE_REQUESTS_CACHE_KEY = 'cashback_app_purchase_requests_v1';
 const ACTIVATION_CODES_CACHE_KEY = 'cashback_app_activation_codes_v1';
-const SUPERUSER_ADMIN_PIN = '151219';
+const AUTH_RATE_LIMIT_KEY = 'cashback_app_auth_rate_limit_v1';
 
 const VALID_TABS: ActiveTab[] = [
   'dashboard',
@@ -101,7 +103,7 @@ export function saveStoredDisbursementOfficer(name: string): void {
 
 export function loadStoredAppRole(): AppRole {
   try {
-    const raw = localStorage.getItem(APP_ROLE_KEY);
+    const raw = sessionStorage.getItem(APP_ROLE_KEY);
     return raw === 'admin' ? 'admin' : 'petugas';
   } catch {
     return 'petugas';
@@ -110,15 +112,26 @@ export function loadStoredAppRole(): AppRole {
 
 export function saveStoredAppRole(role: AppRole): void {
   try {
-    localStorage.setItem(APP_ROLE_KEY, role);
+    localStorage.removeItem(APP_ROLE_KEY);
+    if (role === 'admin') {
+      sessionStorage.setItem(APP_ROLE_KEY, 'admin');
+    } else {
+      sessionStorage.removeItem(APP_ROLE_KEY);
+    }
   } catch (e) {
-    console.warn('Failed to save app role to localStorage:', e);
+    console.warn('Failed to save app role to sessionStorage:', e);
   }
 }
 
 export function loadStoredIsSuperUser(): boolean {
+  // Never trust persistent localStorage for SuperUser privilege; isolate active session per tab
   try {
-    return localStorage.getItem(IS_SUPERUSER_KEY) === 'true';
+    localStorage.removeItem(IS_SUPERUSER_KEY);
+    if (loadStoredAppRole() !== 'admin') {
+      sessionStorage.removeItem(IS_SUPERUSER_KEY);
+      return false;
+    }
+    return sessionStorage.getItem(IS_SUPERUSER_KEY) === 'true';
   } catch {
     return false;
   }
@@ -126,14 +139,66 @@ export function loadStoredIsSuperUser(): boolean {
 
 export function saveStoredIsSuperUser(isSuperUser: boolean): void {
   try {
+    localStorage.removeItem(IS_SUPERUSER_KEY);
     if (isSuperUser) {
-      localStorage.setItem(IS_SUPERUSER_KEY, 'true');
+      sessionStorage.setItem(IS_SUPERUSER_KEY, 'true');
     } else {
-      localStorage.removeItem(IS_SUPERUSER_KEY);
+      sessionStorage.removeItem(IS_SUPERUSER_KEY);
     }
-  } catch (e) {
-    console.warn('Failed to save superuser state to localStorage:', e);
+  } catch {
+    // ignore
   }
+}
+
+function timingSafeTextMatch(a: string, b: string): boolean {
+  if (!a || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export function isLegacyDefaultPinOrPass(val?: string | null): boolean {
+  return (val || '').trim() === '151219';
+}
+
+export async function resolveAdminPinLevelAsync(
+  inputPin: string,
+  settings?: Partial<CashbackSettings> | null
+): Promise<'invalid' | 'admin' | 'superuser'> {
+  const cleaned = (inputPin || '').trim();
+  if (!cleaned) return 'invalid';
+
+  if (settings?.superUserPinHash && settings?.superUserPinSalt) {
+    const matchedSuper = await verifySecretPbkdf2(
+      cleaned,
+      settings.superUserPinHash,
+      settings.superUserPinSalt
+    );
+    if (matchedSuper) {
+      return 'superuser';
+    }
+  }
+
+  if (settings?.adminPinHash && settings?.adminPinSalt) {
+    const matched = await verifySecretPbkdf2(
+      cleaned,
+      settings.adminPinHash,
+      settings.adminPinSalt
+    );
+    if (matched) {
+      return 'admin';
+    }
+  }
+
+  // Temporary fallback solely to migrate pre-existing custom plaintext adminPin cleanly
+  const legacyCustom = (settings?.adminPin || '').trim();
+  if (legacyCustom.length >= 4 && !isLegacyDefaultPinOrPass(legacyCustom)) {
+    return timingSafeTextMatch(cleaned, legacyCustom) ? 'admin' : 'invalid';
+  }
+
+  return 'invalid';
 }
 
 export function resolveAdminPinLevel(
@@ -141,16 +206,16 @@ export function resolveAdminPinLevel(
   configuredAdminPin?: string
 ): 'invalid' | 'admin' | 'superuser' {
   const cleaned = (inputPin || '').trim();
-  if (!cleaned) return 'invalid';
-  if (cleaned === SUPERUSER_ADMIN_PIN) return 'superuser';
   const custom = (configuredAdminPin || '').trim();
-  if (custom.length >= 4 && cleaned === custom) return 'admin';
-  return 'invalid';
+  if (!cleaned || custom.length < 4 || isLegacyDefaultPinOrPass(custom)) return 'invalid';
+  return timingSafeTextMatch(cleaned, custom) ? 'admin' : 'invalid';
 }
 
 export function verifyAdminPin(inputPin: string, configuredAdminPin?: string): boolean {
   return resolveAdminPinLevel(inputPin, configuredAdminPin) !== 'invalid';
 }
+
+export { maskSensitiveDigits };
 
 const SHORT_MONTHS_ID = [
   'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
@@ -632,111 +697,40 @@ export function saveStoredClockStyle(style: ClockStyle): void {
 }
 
 export function loadStoredCustomers(): CustomerMaster[] {
+  // Scrub any legacy unencrypted PII cache from localStorage; authoritative data syncs from Cloud
   try {
-    const raw = localStorage.getItem(CUSTOMERS_KEY);
-    if (raw === null) {
-      saveStoredCustomers([]);
-      return [];
-    }
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return parsed;
-    }
-    return [];
-  } catch (e) {
-    console.error('Failed to load customers from localStorage', e);
-    return [];
+    localStorage.removeItem(CUSTOMERS_KEY);
+  } catch {
+    // ignore
   }
+  return [];
 }
 
-export function saveStoredCustomers(customers: CustomerMaster[]): void {
+export function saveStoredCustomers(_customers: CustomerMaster[]): void {
+  // Never store unencrypted customer PII (bank accounts, phones, emails) in plaintext localStorage
   try {
-    localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(customers));
-  } catch (e) {
-    console.warn('Failed to cache customers in localStorage:', e);
+    localStorage.removeItem(CUSTOMERS_KEY);
+  } catch {
+    // ignore
   }
 }
 
 export function loadStoredInvoices(): Invoice[] {
-  try {
-    const raw = localStorage.getItem(INVOICES_KEY);
-    if (raw === null) {
-      saveStoredInvoices([]);
-      return [];
-    }
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return parsed;
-    }
-    return [];
-  } catch (e) {
-    console.warn('Failed to load invoices from localStorage:', e);
-    return [];
-  }
-}
-
-function stripPhotosFromDraftsCache(): void {
-  try {
-    const drafts = readAllDisbursementDrafts();
-    const openTarget = loadOpenDisbursementTarget();
-    const activeDraftKey = openTarget ? `${openTarget.type === 'customer' ? 'cust' : 'inv'}:${openTarget.key}` : '';
-    let changed = false;
-    for (const key of Object.keys(drafts)) {
-      if (key !== activeDraftKey && drafts[key]?.disbursementProofPhoto) {
-        drafts[key] = { ...drafts[key], disbursementProofPhoto: null };
-        changed = true;
-      }
-    }
-    if (changed) {
-      localStorage.setItem(DISBURSEMENT_DRAFTS_KEY, JSON.stringify(drafts));
-    }
-  } catch {
-    // ignore cleanup errors
-  }
-}
-
-export function saveStoredInvoices(invoices: Invoice[]): void {
-  try {
-    localStorage.setItem(INVOICES_KEY, JSON.stringify(invoices));
-    return;
-  } catch {
-    // Quota exceeded with full base64 media payloads; free draft cache & store lightweight local cache.
-    // Full media remains safely stored in Firebase Firestore and React memory.
-  }
-
-  stripPhotosFromDraftsCache();
-
-  // Remove old oversized entry first so browser quota check counts only the new lighter payload
+  // Scrub legacy unencrypted invoice & Base64 photo/signature dumps from localStorage
   try {
     localStorage.removeItem(INVOICES_KEY);
   } catch {
     // ignore
   }
+  return [];
+}
 
-  // Tier 1 fallback: strip large proof photos from localStorage cache, keep signatures
+export function saveStoredInvoices(_invoices: Invoice[]): void {
+  // Authoritative invoice records & Base64 attachments live in Firestore + React memory, not plaintext localStorage
   try {
-    const withoutPhotos = invoices.map(({ disbursementProofPhoto: _photo, ...rest }) => rest);
-    localStorage.setItem(INVOICES_KEY, JSON.stringify(withoutPhotos));
-    return;
+    localStorage.removeItem(INVOICES_KEY);
   } catch {
-    // Still over quota
-  }
-
-  // Tier 2 fallback: strip both proof photos and digital signatures from localStorage cache
-  try {
-    const metadataOnly = invoices.map(
-      ({ disbursementProofPhoto: _photo, disbursementSignature: _sig, ...rest }) => rest
-    );
-    localStorage.setItem(INVOICES_KEY, JSON.stringify(metadataOnly));
-    return;
-  } catch (e) {
-    // Tier 3 fallback: clear stale invoice cache cleanly without throwing fatal errors
-    try {
-      localStorage.removeItem(INVOICES_KEY);
-    } catch {
-      // ignore
-    }
-    console.warn('Skipped localStorage invoice cache due to browser quota limit:', e);
+    // ignore
   }
 }
 
@@ -744,11 +738,18 @@ export function loadStoredSettings(): CashbackSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) {
-      saveStoredSettings(DEFAULT_SETTINGS);
       return DEFAULT_SETTINGS;
     }
-    const parsed = JSON.parse(raw);
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    const parsed = JSON.parse(raw) as Partial<CashbackSettings>;
+    const {
+      adminPin: _dropPin,
+      adminPinHash: _dropHash,
+      adminPinSalt: _dropSalt,
+      superUserPinHash: _dropSuperHash,
+      superUserPinSalt: _dropSuperSalt,
+      ...safeParsed
+    } = parsed;
+    return { ...DEFAULT_SETTINGS, ...safeParsed };
   } catch (e) {
     console.warn('Failed to load settings from localStorage:', e);
     return DEFAULT_SETTINGS;
@@ -757,12 +758,41 @@ export function loadStoredSettings(): CashbackSettings {
 
 export function saveStoredSettings(settings: CashbackSettings): void {
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    // Strip PIN secrets & hashes from browser localStorage cache
+    const {
+      adminPin: _dropPin,
+      adminPinHash: _dropHash,
+      adminPinSalt: _dropSalt,
+      superUserPinHash: _dropSuperHash,
+      superUserPinSalt: _dropSuperSalt,
+      ...safeSettings
+    } = settings;
+    const sanitizedForLocal: CashbackSettings = {
+      ...safeSettings,
+      hasAdminPinConfigured: Boolean(
+        settings.hasAdminPinConfigured ||
+          (settings.adminPinHash && settings.adminPinSalt) ||
+          (settings.adminPin && !isLegacyDefaultPinOrPass(settings.adminPin))
+      ),
+      hasSuperUserPinConfigured: Boolean(
+        settings.hasSuperUserPinConfigured ||
+          (settings.superUserPinHash && settings.superUserPinSalt)
+      ),
+    };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(sanitizedForLocal));
   } catch (e) {
     try {
       if (settings.companyProfile?.logoUrl) {
+        const {
+          adminPin: _dropPin,
+          adminPinHash: _dropHash,
+          adminPinSalt: _dropSalt,
+          superUserPinHash: _dropSuperHash,
+          superUserPinSalt: _dropSuperSalt,
+          ...safeSettings
+        } = settings;
         const lightSettings: CashbackSettings = {
-          ...settings,
+          ...safeSettings,
           companyProfile: {
             ...settings.companyProfile,
             logoUrl: undefined,
@@ -1543,7 +1573,8 @@ export function downloadProofPhoto(
 
 export const DEFAULT_DEVELOPER_CONFIG: DeveloperConfig = {
   username: 'Denuda',
-  password: '151219',
+  password: '',
+  hasPasswordConfigured: false,
   developerName: 'Denuda',
   developerTitle: 'Developer & Pencipta Aplikasi',
   developerWhatsapp: '',
@@ -1571,23 +1602,35 @@ export function mergeDeveloperConfig(raw?: Partial<DeveloperConfig> | null): Dev
   if (!raw || typeof raw !== 'object') {
     return DEFAULT_DEVELOPER_CONFIG;
   }
+  const hasHash = Boolean(raw.passwordHash && raw.passwordSalt);
+  const legacyPass = typeof raw.password === 'string' ? raw.password.trim() : '';
+  const safeLegacyPass = legacyPass && !isLegacyDefaultPinOrPass(legacyPass) ? legacyPass : '';
+
   return {
-    username: typeof raw.username === 'string' && raw.username.trim() ? raw.username.trim() : DEFAULT_DEVELOPER_CONFIG.username,
-    password: typeof raw.password === 'string' && raw.password.trim() ? raw.password.trim() : DEFAULT_DEVELOPER_CONFIG.password,
-    developerName: typeof raw.developerName === 'string' && raw.developerName.trim() ? raw.developerName.trim() : DEFAULT_DEVELOPER_CONFIG.developerName,
-    developerTitle: typeof raw.developerTitle === 'string' && raw.developerTitle.trim() ? raw.developerTitle.trim() : DEFAULT_DEVELOPER_CONFIG.developerTitle,
+    username:
+      typeof raw.username === 'string' && raw.username.trim()
+        ? raw.username.trim()
+        : DEFAULT_DEVELOPER_CONFIG.username,
+    password: safeLegacyPass,
+    passwordHash: typeof raw.passwordHash === 'string' ? raw.passwordHash : undefined,
+    passwordSalt: typeof raw.passwordSalt === 'string' ? raw.passwordSalt : undefined,
+    hasPasswordConfigured: Boolean(raw.hasPasswordConfigured || hasHash || safeLegacyPass),
+    developerName:
+      typeof raw.developerName === 'string' && raw.developerName.trim()
+        ? raw.developerName.trim()
+        : DEFAULT_DEVELOPER_CONFIG.developerName,
+    developerTitle:
+      typeof raw.developerTitle === 'string' && raw.developerTitle.trim()
+        ? raw.developerTitle.trim()
+        : DEFAULT_DEVELOPER_CONFIG.developerTitle,
     developerWhatsapp: typeof raw.developerWhatsapp === 'string' ? raw.developerWhatsapp.trim() : '',
     purchaseInstructions:
       typeof raw.purchaseInstructions === 'string' && raw.purchaseInstructions.trim()
         ? raw.purchaseInstructions.trim()
         : DEFAULT_DEVELOPER_CONFIG.purchaseInstructions,
     featureStates:
-      raw.featureStates && typeof raw.featureStates === 'object'
-        ? { ...raw.featureStates }
-        : {},
-    packages: Array.isArray(raw.packages)
-      ? raw.packages
-      : DEFAULT_DEVELOPER_CONFIG.packages,
+      raw.featureStates && typeof raw.featureStates === 'object' ? { ...raw.featureStates } : {},
+    packages: Array.isArray(raw.packages) ? raw.packages : DEFAULT_DEVELOPER_CONFIG.packages,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
   };
 }
@@ -1596,10 +1639,15 @@ export function loadStoredDeveloperConfig(): DeveloperConfig {
   try {
     const raw = localStorage.getItem(DEVELOPER_CONFIG_KEY);
     if (!raw) {
-      saveStoredDeveloperConfig(DEFAULT_DEVELOPER_CONFIG);
       return DEFAULT_DEVELOPER_CONFIG;
     }
-    return mergeDeveloperConfig(JSON.parse(raw));
+    const parsed = JSON.parse(raw) as Partial<DeveloperConfig>;
+    return mergeDeveloperConfig({
+      ...parsed,
+      password: '',
+      passwordHash: undefined,
+      passwordSalt: undefined,
+    });
   } catch {
     return DEFAULT_DEVELOPER_CONFIG;
   }
@@ -1607,7 +1655,25 @@ export function loadStoredDeveloperConfig(): DeveloperConfig {
 
 export function saveStoredDeveloperConfig(config: DeveloperConfig): void {
   try {
-    localStorage.setItem(DEVELOPER_CONFIG_KEY, JSON.stringify(config));
+    // Strip password, passwordHash & passwordSalt before caching public UI config locally
+    const {
+      password: _dropPass,
+      passwordHash: _dropHash,
+      passwordSalt: _dropSalt,
+      ...publicConfig
+    } = config;
+    localStorage.setItem(
+      DEVELOPER_CONFIG_KEY,
+      JSON.stringify({
+        ...publicConfig,
+        password: '',
+        hasPasswordConfigured: Boolean(
+          config.hasPasswordConfigured ||
+            (config.passwordHash && config.passwordSalt) ||
+            (config.password && !isLegacyDefaultPinOrPass(config.password))
+        ),
+      })
+    );
   } catch (e) {
     console.warn('Failed to cache developer config in localStorage:', e);
   }
@@ -1661,40 +1727,65 @@ export function saveDeveloperSessionActive(active: boolean): void {
 
 export function loadStoredPurchaseRequests(): PackagePurchaseRequest[] {
   try {
-    const raw = localStorage.getItem(PURCHASE_REQUESTS_CACHE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as PackagePurchaseRequest[]) : [];
+    localStorage.removeItem(PURCHASE_REQUESTS_CACHE_KEY);
   } catch {
-    return [];
+    // ignore
   }
+  return [];
 }
 
-export function saveStoredPurchaseRequests(requests: PackagePurchaseRequest[]): void {
+export function saveStoredPurchaseRequests(_requests: PackagePurchaseRequest[]): void {
   try {
-    localStorage.setItem(PURCHASE_REQUESTS_CACHE_KEY, JSON.stringify(requests));
+    localStorage.removeItem(PURCHASE_REQUESTS_CACHE_KEY);
   } catch {
     // ignore
   }
 }
 
 export function loadStoredActivationCodes(): ActivationCodeRecord[] {
+  // Never store unredeemed activation codes list in browser localStorage
   try {
-    const raw = localStorage.getItem(ACTIVATION_CODES_CACHE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as ActivationCodeRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveStoredActivationCodes(codes: ActivationCodeRecord[]): void {
-  try {
-    localStorage.setItem(ACTIVATION_CODES_CACHE_KEY, JSON.stringify(codes));
+    localStorage.removeItem(ACTIVATION_CODES_CACHE_KEY);
   } catch {
     // ignore
   }
+  return [];
+}
+
+export function saveStoredActivationCodes(_codes: ActivationCodeRecord[]): void {
+  try {
+    localStorage.removeItem(ACTIVATION_CODES_CACHE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function isDeveloperPasswordConfigured(config: DeveloperConfig): boolean {
+  if (config.passwordHash && config.passwordSalt) return true;
+  const legacyPass = (config.password || '').trim();
+  return Boolean(legacyPass && !isLegacyDefaultPinOrPass(legacyPass));
+}
+
+export async function verifyDeveloperLoginAsync(
+  inputUsername: string,
+  inputPassword: string,
+  config: DeveloperConfig
+): Promise<boolean> {
+  const cleanUser = (inputUsername || '').trim().toLowerCase();
+  const cleanPass = (inputPassword || '').trim();
+  const targetUser = (config.username || DEFAULT_DEVELOPER_CONFIG.username).trim().toLowerCase();
+  if (!cleanUser || cleanUser !== targetUser || !cleanPass) return false;
+
+  if (config.passwordHash && config.passwordSalt) {
+    return verifySecretPbkdf2(cleanPass, config.passwordHash, config.passwordSalt);
+  }
+
+  const legacyPass = (config.password || '').trim();
+  if (legacyPass && !isLegacyDefaultPinOrPass(legacyPass)) {
+    return timingSafeTextMatch(cleanPass, legacyPass);
+  }
+
+  return false;
 }
 
 export function verifyDeveloperLogin(
@@ -1705,8 +1796,10 @@ export function verifyDeveloperLogin(
   const cleanUser = (inputUsername || '').trim().toLowerCase();
   const cleanPass = (inputPassword || '').trim();
   const targetUser = (config.username || DEFAULT_DEVELOPER_CONFIG.username).trim().toLowerCase();
-  const targetPass = (config.password || DEFAULT_DEVELOPER_CONFIG.password).trim();
-  return cleanUser.length > 0 && cleanUser === targetUser && cleanPass === targetPass;
+  const legacyPass = (config.password || '').trim();
+  if (!cleanUser || cleanUser !== targetUser || !cleanPass) return false;
+  if (!legacyPass || isLegacyDefaultPinOrPass(legacyPass)) return false;
+  return timingSafeTextMatch(cleanPass, legacyPass);
 }
 
 export function isLicenseValidForConfig(
@@ -1823,3 +1916,150 @@ export function checkFeatureAccess(
   return 'allowed';
 }
 
+export interface AuthRateLimitState {
+  failedCount: number;
+  lockedUntilMs: number;
+  remainingSeconds: number;
+  isLocked: boolean;
+}
+
+const AUTH_MAX_ATTEMPTS = 5;
+const AUTH_LOCKOUT_MS = 30 * 1000;
+const inMemoryRateLimitMap: Record<string, { failedCount: number; lockedUntilMs: number }> = {};
+
+function readAuthRateLimitMap(): Record<string, { failedCount: number; lockedUntilMs: number }> {
+  const combined: Record<string, { failedCount: number; lockedUntilMs: number }> = {};
+  try {
+    const raw = localStorage.getItem(AUTH_RATE_LIMIT_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (v && typeof v === 'object') {
+            combined[k] = {
+              failedCount: Number((v as { failedCount?: number }).failedCount) || 0,
+              lockedUntilMs: Number((v as { lockedUntilMs?: number }).lockedUntilMs) || 0,
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  for (const [k, memVal] of Object.entries(inMemoryRateLimitMap)) {
+    const prev = combined[k];
+    combined[k] = {
+      failedCount: Math.max(prev?.failedCount || 0, memVal.failedCount),
+      lockedUntilMs: Math.max(prev?.lockedUntilMs || 0, memVal.lockedUntilMs),
+    };
+  }
+  return combined;
+}
+
+export function getAuthRateLimitState(scope: 'admin_pin' | 'developer_login'): AuthRateLimitState {
+  const map = readAuthRateLimitMap();
+  const entry = map[scope];
+  const now = Date.now();
+  if (!entry) {
+    return { failedCount: 0, lockedUntilMs: 0, remainingSeconds: 0, isLocked: false };
+  }
+  const lockedUntilMs = Number(entry.lockedUntilMs) || 0;
+  if (lockedUntilMs > now) {
+    return {
+      failedCount: Number(entry.failedCount) || 0,
+      lockedUntilMs,
+      remainingSeconds: Math.ceil((lockedUntilMs - now) / 1000),
+      isLocked: true,
+    };
+  }
+  return {
+    failedCount: Number(entry.failedCount) || 0,
+    lockedUntilMs: 0,
+    remainingSeconds: 0,
+    isLocked: false,
+  };
+}
+
+export function recordAuthFailure(scope: 'admin_pin' | 'developer_login'): AuthRateLimitState {
+  const map = readAuthRateLimitMap();
+  const now = Date.now();
+  const prev = map[scope];
+  const prevLocked = Number(prev?.lockedUntilMs) || 0;
+  // Reset streak once an earlier lockout window expired
+  const prevCount = prevLocked > 0 && prevLocked <= now ? 0 : Number(prev?.failedCount) || 0;
+  const nextCount = prevCount + 1;
+  const lockMultiplier = nextCount >= AUTH_MAX_ATTEMPTS ? Math.min(4, Math.floor(nextCount / AUTH_MAX_ATTEMPTS)) : 0;
+  const lockedUntilMs = lockMultiplier > 0 ? now + AUTH_LOCKOUT_MS * lockMultiplier : 0;
+
+  const nextEntry = { failedCount: nextCount, lockedUntilMs };
+  inMemoryRateLimitMap[scope] = nextEntry;
+  map[scope] = nextEntry;
+  try {
+    localStorage.setItem(AUTH_RATE_LIMIT_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+
+  return {
+    failedCount: nextCount,
+    lockedUntilMs,
+    remainingSeconds: lockedUntilMs > now ? Math.ceil((lockedUntilMs - now) / 1000) : 0,
+    isLocked: lockedUntilMs > now,
+  };
+}
+
+export function clearAuthFailures(scope: 'admin_pin' | 'developer_login'): void {
+  delete inMemoryRateLimitMap[scope];
+  const map = readAuthRateLimitMap();
+  if (map[scope]) {
+    delete map[scope];
+    try {
+      localStorage.setItem(AUTH_RATE_LIMIT_KEY, JSON.stringify(map));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function clearSensitiveLocalDraftCaches(): number {
+  const keys = [
+    INVOICES_KEY,
+    CUSTOMERS_KEY,
+    DISBURSEMENT_DRAFTS_KEY,
+    OPEN_DISBURSEMENT_KEY,
+    INVOICE_INPUT_DRAFT_KEY,
+    OPEN_NEW_INVOICE_MODAL_KEY,
+    PENDING_NOTIFICATIONS_KEY,
+    CANCEL_REQUESTS_KEY,
+    NOTIFICATIONS_KEY,
+    PURCHASE_REQUESTS_CACHE_KEY,
+    ACTIVATION_CODES_CACHE_KEY,
+  ];
+  let clearedCount = 0;
+  for (const key of keys) {
+    try {
+      if (localStorage.getItem(key) !== null) {
+        localStorage.removeItem(key);
+        clearedCount += 1;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return clearedCount;
+}
+
+export function purgeAllSensitiveBrowserStorage(): number {
+  const removed = clearSensitiveLocalDraftCaches();
+  try {
+    localStorage.removeItem(IS_SUPERUSER_KEY);
+    localStorage.removeItem(APP_ROLE_KEY);
+    sessionStorage.removeItem(IS_SUPERUSER_KEY);
+    sessionStorage.removeItem(APP_ROLE_KEY);
+    sessionStorage.removeItem(DEVELOPER_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+  return removed;
+}

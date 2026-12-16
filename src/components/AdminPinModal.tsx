@@ -1,54 +1,158 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Lock, ShieldCheck, Eye, EyeOff, AlertCircle } from 'lucide-react';
-import { resolveAdminPinLevel } from '../utils/storage';
+import { CashbackSettings } from '../types/cashback';
+import {
+  clearAuthFailures,
+  getAuthRateLimitState,
+  isLegacyDefaultPinOrPass,
+  recordAuthFailure,
+  resolveAdminPinLevelAsync,
+} from '../utils/storage';
 
 interface AdminPinModalProps {
   isOpen: boolean;
   onClose: () => void;
-  configuredAdminPin?: string;
-  onSuccessUnlock: (level: 'admin' | 'superuser') => void;
+  settings: CashbackSettings;
+  onSetupInitialPin?: (newPin: string) => Promise<void>;
+  onSuccessUnlock: (level: 'admin' | 'superuser', verifiedPin?: string) => void;
 }
 
 export const AdminPinModal: React.FC<AdminPinModalProps> = ({
   isOpen,
   onClose,
-  configuredAdminPin,
+  settings,
+  onSetupInitialPin,
   onSuccessUnlock,
 }) => {
   const [pin, setPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lockRemainingSec, setLockRemainingSec] = useState(0);
+  const [isVerifying, setIsVerifying] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const hasSuperUserPinConfigured = Boolean(
+    settings.superUserPinHash && settings.superUserPinSalt
+  );
+  const hasValidConfiguredPin = Boolean(
+    (settings.adminPinHash && settings.adminPinSalt) ||
+      hasSuperUserPinConfigured ||
+      (settings.adminPin &&
+        settings.adminPin.trim().length >= 4 &&
+        !isLegacyDefaultPinOrPass(settings.adminPin))
+  );
+  const isFirstRunSetup = !hasValidConfiguredPin && Boolean(onSetupInitialPin);
+
   useEffect(() => {
-    if (isOpen) {
-      setPin('');
-      setShowPin(false);
-      setErrorMsg(null);
-      setTimeout(() => {
-        inputRef.current?.focus();
-      }, 60);
-    }
+    if (!isOpen) return;
+    setPin('');
+    setConfirmPin('');
+    setShowPin(false);
+    setIsVerifying(false);
+    const currentLimit = getAuthRateLimitState('admin_pin');
+    setLockRemainingSec(currentLimit.remainingSeconds);
+    setErrorMsg(
+      currentLimit.isLocked
+        ? `Terlalu banyak percobaan gagal. Coba lagi dalam ${currentLimit.remainingSeconds} detik.`
+        : null
+    );
+    setTimeout(() => {
+      inputRef.current?.focus();
+    }, 60);
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || lockRemainingSec <= 0) return;
+    const timer = window.setInterval(() => {
+      const state = getAuthRateLimitState('admin_pin');
+      setLockRemainingSec(state.remainingSeconds);
+      if (!state.isLocked) {
+        setErrorMsg(null);
+      } else {
+        setErrorMsg(
+          `Terlalu banyak percobaan gagal. Coba lagi dalam ${state.remainingSeconds} detik.`
+        );
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, lockRemainingSec]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isVerifying) return;
+
+    if (isFirstRunSetup && onSetupInitialPin) {
+      const cleanPin = pin.trim();
+      if (cleanPin.length < 6) {
+        setErrorMsg('Buat PIN Admin minimal 6 karakter atau digit angka agar aman.');
+        return;
+      }
+      if (isLegacyDefaultPinOrPass(cleanPin)) {
+        setErrorMsg('Jangan gunakan kombinasi PIN bawaan lama.');
+        return;
+      }
+      if (cleanPin !== confirmPin.trim()) {
+        setErrorMsg('Konfirmasi PIN Admin tidak cocok.');
+        return;
+      }
+      setIsVerifying(true);
+      try {
+        await onSetupInitialPin(cleanPin);
+        clearAuthFailures('admin_pin');
+        onSuccessUnlock('admin');
+        onClose();
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan PIN Admin.');
+      } finally {
+        setIsVerifying(false);
+      }
+      return;
+    }
+
+    const limitState = getAuthRateLimitState('admin_pin');
+    if (limitState.isLocked) {
+      setLockRemainingSec(limitState.remainingSeconds);
+      setErrorMsg(
+        `Terlalu banyak percobaan gagal. Tunggu ${limitState.remainingSeconds} detik sebelum mencoba lagi.`
+      );
+      return;
+    }
+
     if (!pin.trim()) {
       setErrorMsg('Masukkan PIN Admin terlebih dahulu.');
       return;
     }
-    const level = resolveAdminPinLevel(pin, configuredAdminPin);
-    if (level !== 'invalid') {
-      setPin('');
-      setErrorMsg(null);
-      onSuccessUnlock(level);
-      onClose();
-    } else {
-      setErrorMsg('PIN tidak valid. Akses Mode Admin ditolak.');
-      setPin('');
-      inputRef.current?.focus();
+
+    setIsVerifying(true);
+    try {
+      const level = await resolveAdminPinLevelAsync(pin, settings);
+      if (level !== 'invalid') {
+        const verifiedInput = pin.trim();
+        clearAuthFailures('admin_pin');
+        setLockRemainingSec(0);
+        setPin('');
+        setErrorMsg(null);
+        onSuccessUnlock(level, verifiedInput);
+        onClose();
+      } else {
+        const nextLimit = recordAuthFailure('admin_pin');
+        setLockRemainingSec(nextLimit.remainingSeconds);
+        if (nextLimit.isLocked) {
+          setErrorMsg(
+            `PIN salah berulang kali. Input dikunci sementara selama ${nextLimit.remainingSeconds} detik.`
+          );
+        } else {
+          const left = Math.max(0, 5 - (nextLimit.failedCount % 5));
+          setErrorMsg(`PIN tidak valid. Sisa percobaan sebelum jeda: ${left}x.`);
+        }
+        setPin('');
+        inputRef.current?.focus();
+      }
+    } finally {
+      setIsVerifying(false);
     }
   };
 
@@ -58,7 +162,7 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
         className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full overflow-hidden animate-in zoom-in-95 duration-150"
         role="dialog"
         aria-modal="true"
-        aria-label="Masuk Mode Admin"
+        aria-label={isFirstRunSetup ? 'Atur PIN Admin Baru' : 'Masuk Mode Admin'}
       >
         <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -66,8 +170,14 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
               <Lock className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold leading-tight">Masuk ke Mode Admin</h2>
-              <p className="text-[11px] text-slate-300">Verifikasi PIN akses penuh sistem</p>
+              <h2 className="text-sm font-bold leading-tight">
+                {isFirstRunSetup ? 'Atur PIN Mode Admin Baru' : 'Masuk ke Mode Admin'}
+              </h2>
+              <p className="text-[11px] text-slate-300">
+                {isFirstRunSetup
+                  ? 'PIN akan di-hash terenkripsi sebelum disimpan'
+                  : 'Verifikasi PIN Admin atau PIN Super User'}
+              </p>
             </div>
           </div>
           <button
@@ -82,7 +192,15 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
           <p className="text-slate-600 leading-relaxed">
-            Masukkan <strong>PIN Admin</strong> untuk membuka akses penuh ke Dashboard, Master Konsumen, Rekap Faktur, Pengaturan, dan Persetujuan Pembatalan.
+            {isFirstRunSetup ? (
+              <>
+                Belum ada PIN Admin terenkripsi yang aktif. Tetapkan <strong>PIN Admin baru (min. 6 digit)</strong> untuk mengamankan Mode Admin dari akses tidak sah.
+              </>
+            ) : (
+              <>
+                Masukkan <strong>PIN Admin</strong>{hasSuperUserPinConfigured ? <> atau <strong>PIN Super User</strong></> : null} untuk membuka akses penuh ke Dashboard, Master Konsumen, Rekap Faktur, Pengaturan, dan Persetujuan Pembatalan.
+              </>
+            )}
           </p>
 
           {errorMsg && (
@@ -94,7 +212,11 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
 
           <div>
             <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-              PIN Keamanan Admin
+              {isFirstRunSetup
+                ? 'PIN Admin Baru (Min. 6 Digit)'
+                : hasSuperUserPinConfigured
+                  ? 'PIN Admin / PIN Super User'
+                  : 'PIN Keamanan Admin'}
             </label>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -103,13 +225,14 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
                 type={showPin ? 'text' : 'password'}
                 inputMode="numeric"
                 autoComplete="off"
+                disabled={lockRemainingSec > 0 || isVerifying}
                 value={pin}
                 onChange={(e) => {
                   setPin(e.target.value);
-                  if (errorMsg) setErrorMsg(null);
+                  if (errorMsg && lockRemainingSec <= 0) setErrorMsg(null);
                 }}
-                placeholder="Masukkan PIN rahasia..."
-                className="w-full pl-9 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono font-bold tracking-widest focus:outline-hidden focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+                placeholder={isFirstRunSetup ? 'Contoh: 849201' : 'Masukkan PIN rahasia...'}
+                className="w-full pl-9 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono font-bold tracking-widest disabled:opacity-60 focus:outline-hidden focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
               />
               <button
                 type="button"
@@ -122,6 +245,27 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
             </div>
           </div>
 
+          {isFirstRunSetup && (
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                Konfirmasi PIN Admin Baru
+              </label>
+              <input
+                type={showPin ? 'text' : 'password'}
+                inputMode="numeric"
+                autoComplete="off"
+                disabled={isVerifying}
+                value={confirmPin}
+                onChange={(e) => {
+                  setConfirmPin(e.target.value);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                placeholder="Ulangi PIN baru..."
+                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono font-bold tracking-widest disabled:opacity-60 focus:outline-hidden focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+              />
+            </div>
+          )}
+
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
             <button
               type="button"
@@ -132,10 +276,19 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
             </button>
             <button
               type="submit"
-              className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 shadow-xs transition-colors flex items-center gap-1.5"
+              disabled={lockRemainingSec > 0 || isVerifying}
+              className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 shadow-xs transition-colors flex items-center gap-1.5"
             >
               <ShieldCheck className="w-4 h-4" />
-              <span>Buka Mode Admin</span>
+              <span>
+                {isVerifying
+                  ? 'Memeriksa...'
+                  : lockRemainingSec > 0
+                    ? `Tunggu ${lockRemainingSec}s`
+                    : isFirstRunSetup
+                      ? 'Simpan & Masuk Admin'
+                      : 'Buka Mode Admin'}
+              </span>
             </button>
           </div>
         </form>

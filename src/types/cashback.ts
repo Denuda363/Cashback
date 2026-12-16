@@ -45,7 +45,13 @@ export interface CashbackSettings {
   customerBenefitOverrides?: Record<string, CustomerBenefitType>; // Manual configuration of benefit per customer (clean lowercase name -> benefit)
   customerCashbackOverrides?: Record<string, number>; // Manual / rounded total cashback override per customer (clean lowercase name -> Rp amount)
   companyProfile?: CompanyProfile; // Profil identitas perusahaan / toko
-  adminPin?: string; // PIN khusus mode admin yang dapat dikonfigurasi di pengaturan
+  adminPin?: string; // Legacy PIN (akan otomatis dihapus setelah dimigrasi ke hash PBKDF2)
+  adminPinHash?: string; // Hash PBKDF2-SHA256 untuk PIN Mode Admin
+  adminPinSalt?: string; // Salt kriptografis PIN Admin
+  hasAdminPinConfigured?: boolean;
+  superUserPinHash?: string; // Hash PBKDF2-SHA256 untuk PIN Mode Super User
+  superUserPinSalt?: string; // Salt kriptografis PIN Super User
+  hasSuperUserPinConfigured?: boolean;
 }
 
 export interface Invoice {
@@ -246,7 +252,10 @@ export interface ActivationPackage {
 
 export interface DeveloperConfig {
   username: string;
-  password: string;
+  password?: string; // Dikosongkan; hanya passwordHash + passwordSalt yang disimpan
+  passwordHash?: string;
+  passwordSalt?: string;
+  hasPasswordConfigured?: boolean;
   developerName: string;
   developerTitle: string;
   developerWhatsapp: string;
@@ -254,6 +263,19 @@ export interface DeveloperConfig {
   featureStates: Record<string, FeatureState>;
   packages: ActivationPackage[];
   updatedAt: string;
+}
+
+export type ServerAccessRole = 'petugas' | 'admin' | 'developer';
+
+export interface AuthorizedStaffRecord {
+  id: string; // normalized lowercase email
+  email: string;
+  displayName?: string;
+  role: ServerAccessRole;
+  isActive: boolean;
+  addedBy?: string;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export type PurchaseRequestStatus = 'pending' | 'approved' | 'rejected' | 'claimed';

@@ -1,57 +1,164 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Terminal, Lock, User, Eye, EyeOff, AlertCircle, ArrowRight } from 'lucide-react';
+import { X, Terminal, Lock, User, Eye, EyeOff, AlertCircle, ArrowRight, ShieldCheck } from 'lucide-react';
 import { DeveloperConfig } from '../types/cashback';
-import { verifyDeveloperLogin } from '../utils/storage';
+import {
+  clearAuthFailures,
+  getAuthRateLimitState,
+  isDeveloperPasswordConfigured,
+  isLegacyDefaultPinOrPass,
+  recordAuthFailure,
+  verifyDeveloperLoginAsync,
+} from '../utils/storage';
 
 interface DeveloperLoginModalProps {
   isOpen: boolean;
   onClose: () => void;
   developerConfig: DeveloperConfig;
-  onSuccessLogin: () => void;
+  canQuickAccessDeveloper?: boolean;
+  onSetupInitialPassword?: (username: string, newPassword: string) => Promise<void>;
+  onSuccessLogin: (verifiedPassword?: string) => void;
 }
 
 export const DeveloperLoginModal: React.FC<DeveloperLoginModalProps> = ({
   isOpen,
   onClose,
   developerConfig,
+  canQuickAccessDeveloper = false,
+  onSetupInitialPassword,
   onSuccessLogin,
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lockRemainingSec, setLockRemainingSec] = useState(0);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const userInputRef = useRef<HTMLInputElement>(null);
 
+  const needsInitialPasswordSetup = !isDeveloperPasswordConfigured(developerConfig);
+
   useEffect(() => {
-    if (isOpen) {
-      setUsername('');
-      setPassword('');
-      setShowPassword(false);
-      setErrorMsg(null);
-      setTimeout(() => {
-        userInputRef.current?.focus();
-      }, 60);
-    }
-  }, [isOpen]);
+    if (!isOpen) return;
+    setUsername(needsInitialPasswordSetup ? developerConfig.username || 'Denuda' : '');
+    setPassword('');
+    setConfirmPassword('');
+    setShowPassword(false);
+    setIsSubmitting(false);
+    const currentLimit = getAuthRateLimitState('developer_login');
+    setLockRemainingSec(currentLimit.remainingSeconds);
+    setErrorMsg(
+      currentLimit.isLocked
+        ? `Terlalu banyak percobaan login gagal. Coba lagi dalam ${currentLimit.remainingSeconds} detik.`
+        : null
+    );
+    setTimeout(() => {
+      userInputRef.current?.focus();
+    }, 60);
+  }, [isOpen, needsInitialPasswordSetup, developerConfig.username]);
+
+  useEffect(() => {
+    if (!isOpen || lockRemainingSec <= 0) return;
+    const timer = window.setInterval(() => {
+      const state = getAuthRateLimitState('developer_login');
+      setLockRemainingSec(state.remainingSeconds);
+      if (!state.isLocked) {
+        setErrorMsg(null);
+      } else {
+        setErrorMsg(
+          `Terlalu banyak percobaan login gagal. Coba lagi dalam ${state.remainingSeconds} detik.`
+        );
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, lockRemainingSec]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
+    if (needsInitialPasswordSetup) {
+      if (!canQuickAccessDeveloper || !onSetupInitialPassword) {
+        setErrorMsg(
+          'Password Developer belum diatur. Hanya akun Google pemilik/developer terverifikasi yang dapat menetapkan password awal.'
+        );
+        return;
+      }
+      const cleanUser = username.trim() || developerConfig.username || 'Denuda';
+      const cleanPass = password.trim();
+      if (cleanUser.length < 3) {
+        setErrorMsg('Username Developer minimal 3 karakter.');
+        return;
+      }
+      if (cleanPass.length < 10) {
+        setErrorMsg('Password Developer baru minimal 10 karakter kombinasi huruf/angka/simbol.');
+        return;
+      }
+      if (isLegacyDefaultPinOrPass(cleanPass)) {
+        setErrorMsg('Password baru tidak boleh menggunakan kombinasi bawaan lama.');
+        return;
+      }
+      if (cleanPass !== confirmPassword.trim()) {
+        setErrorMsg('Konfirmasi password tidak cocok.');
+        return;
+      }
+      setIsSubmitting(true);
+      try {
+        await onSetupInitialPassword(cleanUser, cleanPass);
+        clearAuthFailures('developer_login');
+        onSuccessLogin(cleanPass);
+        onClose();
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan password Developer.');
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
+    const limitState = getAuthRateLimitState('developer_login');
+    if (limitState.isLocked) {
+      setLockRemainingSec(limitState.remainingSeconds);
+      setErrorMsg(
+        `Terlalu banyak percobaan gagal. Tunggu ${limitState.remainingSeconds} detik sebelum mencoba lagi.`
+      );
+      return;
+    }
+
     if (!username.trim() || !password.trim()) {
       setErrorMsg('Masukkan Username dan Password Developer terlebih dahulu.');
       return;
     }
 
-    if (verifyDeveloperLogin(username, password, developerConfig)) {
-      setUsername('');
-      setPassword('');
-      setErrorMsg(null);
-      onSuccessLogin();
-      onClose();
-    } else {
-      setErrorMsg('Username atau Password Developer tidak valid.');
-      setPassword('');
+    setIsSubmitting(true);
+    try {
+      const ok = await verifyDeveloperLoginAsync(username, password, developerConfig);
+      if (ok) {
+        const verifiedPass = password.trim();
+        clearAuthFailures('developer_login');
+        setLockRemainingSec(0);
+        setUsername('');
+        setPassword('');
+        setErrorMsg(null);
+        onSuccessLogin(verifiedPass);
+        onClose();
+      } else {
+        const nextLimit = recordAuthFailure('developer_login');
+        setLockRemainingSec(nextLimit.remainingSeconds);
+        if (nextLimit.isLocked) {
+          setErrorMsg(
+            `Kredensial salah berulang kali. Login dikunci sementara selama ${nextLimit.remainingSeconds} detik.`
+          );
+        } else {
+          const left = Math.max(0, 5 - (nextLimit.failedCount % 5));
+          setErrorMsg(`Username atau Password Developer tidak valid. Sisa percobaan: ${left}x.`);
+        }
+        setPassword('');
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -74,10 +181,12 @@ export const DeveloperLoginModal: React.FC<DeveloperLoginModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 id="dev-login-title" className="text-sm font-bold leading-tight truncate">
-                Login Mode Developer
+                {needsInitialPasswordSetup ? 'Atur Password Developer Baru' : 'Login Mode Developer'}
               </h2>
               <p className="text-[11px] text-slate-300 truncate">
-                Kontrol fitur aplikasi &amp; paket aktivasi
+                {needsInitialPasswordSetup
+                  ? 'Pengamanan kredensial pertama kali (terenkripsi)'
+                  : 'Kontrol fitur aplikasi & paket aktivasi'}
               </p>
             </div>
           </div>
@@ -93,7 +202,15 @@ export const DeveloperLoginModal: React.FC<DeveloperLoginModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
           <p className="text-slate-600 leading-relaxed">
-            Masuk dengan kredensial <strong>Developer</strong> untuk membuka halaman kontrol terpisah guna mengatur aktivasi fitur, status premium, dan paket lisensi.
+            {needsInitialPasswordSetup ? (
+              <>
+                Password default lama telah dinonaktifkan demi keamanan. Silakan tentukan <strong>password Developer baru (min. 10 karakter)</strong> yang akan disimpan sebagai hash terenkripsi.
+              </>
+            ) : (
+              <>
+                Masuk dengan kredensial <strong>Developer</strong> untuk membuka Console Developer, audit keamanan, kontrol fitur, dan paket lisensi.
+              </>
+            )}
           </p>
 
           {errorMsg && (
@@ -117,13 +234,14 @@ export const DeveloperLoginModal: React.FC<DeveloperLoginModalProps> = ({
                 ref={userInputRef}
                 type="text"
                 autoComplete="username"
+                disabled={lockRemainingSec > 0 || isSubmitting}
                 value={username}
                 onChange={(e) => {
                   setUsername(e.target.value);
-                  if (errorMsg) setErrorMsg(null);
+                  if (errorMsg && lockRemainingSec <= 0) setErrorMsg(null);
                 }}
                 placeholder="Masukkan username..."
-                className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-slate-900 focus:border-slate-900"
+                className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 disabled:opacity-60 focus:outline-hidden focus:ring-2 focus:ring-slate-900 focus:border-slate-900"
               />
             </div>
           </div>
@@ -133,21 +251,22 @@ export const DeveloperLoginModal: React.FC<DeveloperLoginModalProps> = ({
               htmlFor="dev-password-input"
               className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5"
             >
-              Password Developer
+              {needsInitialPasswordSetup ? 'Password Developer Baru (Min. 10 Karakter)' : 'Password Developer'}
             </label>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 id="dev-password-input"
                 type={showPassword ? 'text' : 'password'}
-                autoComplete="current-password"
+                autoComplete={needsInitialPasswordSetup ? 'new-password' : 'current-password'}
+                disabled={lockRemainingSec > 0 || isSubmitting}
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value);
-                  if (errorMsg) setErrorMsg(null);
+                  if (errorMsg && lockRemainingSec <= 0) setErrorMsg(null);
                 }}
-                placeholder="Masukkan password..."
-                className="w-full pl-9 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold tracking-wider text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-slate-900 focus:border-slate-900"
+                placeholder={needsInitialPasswordSetup ? 'Minimal 10 karakter acak...' : 'Masukkan password...'}
+                className="w-full pl-9 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold tracking-wider text-slate-900 disabled:opacity-60 focus:outline-hidden focus:ring-2 focus:ring-slate-900 focus:border-slate-900"
               />
               <button
                 type="button"
@@ -160,6 +279,45 @@ export const DeveloperLoginModal: React.FC<DeveloperLoginModalProps> = ({
             </div>
           </div>
 
+          {needsInitialPasswordSetup && (
+            <div>
+              <label
+                htmlFor="dev-confirm-password-input"
+                className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5"
+              >
+                Konfirmasi Password Baru
+              </label>
+              <input
+                id="dev-confirm-password-input"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                disabled={isSubmitting}
+                value={confirmPassword}
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                placeholder="Ulangi password baru..."
+                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold tracking-wider text-slate-900 disabled:opacity-60 focus:outline-hidden focus:ring-2 focus:ring-slate-900 focus:border-slate-900"
+              />
+            </div>
+          )}
+
+          {!needsInitialPasswordSetup && canQuickAccessDeveloper && (
+            <button
+              type="button"
+              onClick={() => {
+                clearAuthFailures('developer_login');
+                onSuccessLogin();
+                onClose();
+              }}
+              className="w-full px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Masuk Langsung (Akun Google Pemilik Terverifikasi)</span>
+            </button>
+          )}
+
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
             <button
               type="button"
@@ -170,9 +328,18 @@ export const DeveloperLoginModal: React.FC<DeveloperLoginModalProps> = ({
             </button>
             <button
               type="submit"
-              className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 shadow-xs transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              disabled={lockRemainingSec > 0 || isSubmitting}
+              className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 shadow-xs transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
-              <span>Masuk Developer</span>
+              <span>
+                {isSubmitting
+                  ? 'Memproses...'
+                  : lockRemainingSec > 0
+                    ? `Tunggu ${lockRemainingSec}s`
+                    : needsInitialPasswordSetup
+                      ? 'Simpan & Masuk'
+                      : 'Masuk Developer'}
+              </span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>

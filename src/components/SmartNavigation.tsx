@@ -19,8 +19,9 @@ import {
   Bell,
   AlertCircle,
   Crown,
+  LogOut,
 } from 'lucide-react';
-import { ActiveTab, AppRole, AppTheme, NavPosition } from '../types/cashback';
+import { ActiveTab, AppRole, AppTheme, NavPosition, ServerAccessRole } from '../types/cashback';
 import { PWAInstallButton } from './PWAInstallPrompt';
 import { useFeatureGate } from '../context/FeatureGateContext';
 
@@ -47,6 +48,9 @@ interface SmartNavigationProps {
   onOpenCancelApprovals?: () => void;
   unreadNotificationsCount?: number;
   onOpenNotifications?: () => void;
+  authEmail?: string | null;
+  serverAccessRole?: ServerAccessRole | null;
+  onLogoutGoogle?: () => void;
   children: React.ReactNode;
 }
 
@@ -292,6 +296,9 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
   onOpenCancelApprovals,
   unreadNotificationsCount = 0,
   onOpenNotifications,
+  authEmail,
+  serverAccessRole,
+  onLogoutGoogle,
   children,
 }) => {
   const { isVisible, isPremiumLocked, isAllowed, guardFeature } = useFeatureGate();
@@ -865,6 +872,30 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                 )}
               </button>
             )}
+
+            {authEmail && onLogoutGoogle && (
+              <button
+                type="button"
+                onClick={() => {
+                  onLogoutGoogle();
+                  setIsMobileMenuOpen(false);
+                }}
+                title={`Keluar akun Google (${authEmail}${serverAccessRole ? ` · ${serverAccessRole}` : ''})`}
+                className={`w-full py-1.5 px-2 text-[11px] font-semibold text-rose-700 hover:text-rose-800 bg-rose-50/70 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors flex items-center ${
+                  showCollapsed ? 'justify-center gap-1 text-[10px]' : 'justify-between px-2.5'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {showCollapsed ? 'Keluar' : authEmail}
+                  </span>
+                </span>
+                {!showCollapsed && (
+                  <span className="text-[10px] font-bold shrink-0">Keluar</span>
+                )}
+              </button>
+            )}
           </div>
         </aside>
 
@@ -1101,6 +1132,19 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
                 )}
 
                 {renderNotificationBellButton('desktop')}
+
+                {authEmail && onLogoutGoogle && (
+                  <button
+                    type="button"
+                    onClick={onLogoutGoogle}
+                    title={`Keluar akun Google (${authEmail})`}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors shrink-0"
+                    aria-label="Keluar Akun Google"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span className="hidden xl:inline max-w-[130px] truncate">{authEmail}</span>
+                  </button>
+                )}
               </div>
 
             </div>
@@ -1243,6 +1287,19 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
               </button>
             )}
             {renderNotificationBellButton('desktop')}
+
+            {authEmail && onLogoutGoogle && (
+              <button
+                type="button"
+                onClick={onLogoutGoogle}
+                title={`Keluar akun Google (${authEmail})`}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors shrink-0"
+                aria-label="Keluar Akun Google"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden md:inline max-w-[130px] truncate">{authEmail}</span>
+              </button>
+            )}
           </div>
         </div>
 

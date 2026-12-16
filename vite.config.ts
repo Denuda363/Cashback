@@ -1,11 +1,25 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'node:fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+function hasLegacyXlsxDependency(): boolean {
+  try {
+    const pkgRaw = fs.readFileSync(path.resolve(import.meta.dirname || '.', 'package.json'), 'utf8');
+    const pkg = JSON.parse(pkgRaw) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    return Boolean(pkg.dependencies?.xlsx || pkg.devDependencies?.xlsx);
+  } catch {
+    return false;
+  }
+}
+
 export default defineConfig(() => {
   return {
+    define: {
+      __LEGACY_XLSX_PRESENT__: JSON.stringify(hasLegacyXlsxDependency()),
+    },
     plugins: [
       react(), 
       tailwindcss(),
@@ -47,6 +61,7 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          navigateFallbackDenylist: [/^\/__\/auth/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

@@ -64,7 +64,8 @@ import {
 } from '../types/cashback';
 import { calculateCashback, formatRupiah } from '../utils/cashbackCalculator';
 import { ConfirmDialog } from './ConfirmDialog';
-import { AppBackupData, parseBackupJSON } from '../utils/storage';
+import { AppBackupData, isLegacyDefaultPinOrPass, parseBackupJSON } from '../utils/storage';
+import { hashSecretPbkdf2, verifySecretPbkdf2 } from '../utils/cryptoAuth';
 import { PWAInstallModal, PWAInstallButton } from './PWAInstallPrompt';
 import { useFeatureGate } from '../context/FeatureGateContext';
 
@@ -149,12 +150,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const showBackupRestore = isVisible('med_settings_backup_restore');
   const showDangerZone = isVisible('med_settings_danger_zone');
   const showAdminPinSection = isVisible('med_admin_role');
+  const showSuperUserPinSection = isVisible('med_superuser');
 
   const hasRulesSection = showCashbackRules;
   const hasAppearanceSection = showNavLayout || showThemes || showClocks;
   const hasCompanySection = showCompanyProfile;
   const hasLicenseSection = true;
-  const hasSystemSection = showCloudSync || showPwa || showBackupRestore || showDangerZone || showAdminPinSection;
+  const hasSystemSection = showCloudSync || showPwa || showBackupRestore || showDangerZone || showAdminPinSection || showSuperUserPinSection;
   const hasGuideSection = showBook || showGuide;
 
   const availableSections = useMemo(
@@ -289,12 +291,29 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [simSpend, setSimSpend] = useState<number>(1500000);
   const [isPwaModalOpen, setIsPwaModalOpen] = useState(false);
 
-  // Admin PIN Configuration State
+  // Admin & Super User PIN Configuration State (never prefill raw PIN into inputs)
   const [isSecurityExpanded, setIsSecurityExpanded] = useState(false);
-  const [adminPinDraft, setAdminPinDraft] = useState<string>(settings.adminPin || '');
-  const [confirmAdminPinDraft, setConfirmAdminPinDraft] = useState<string>(settings.adminPin || '');
+  const [adminPinDraft, setAdminPinDraft] = useState<string>('');
+  const [confirmAdminPinDraft, setConfirmAdminPinDraft] = useState<string>('');
+  const [clearAdminPinRequested, setClearAdminPinRequested] = useState(false);
   const [showAdminPinInput, setShowAdminPinInput] = useState(false);
+  const [superUserPinDraft, setSuperUserPinDraft] = useState<string>('');
+  const [confirmSuperUserPinDraft, setConfirmSuperUserPinDraft] = useState<string>('');
+  const [clearSuperUserPinRequested, setClearSuperUserPinRequested] = useState(false);
+  const [showSuperUserPinInput, setShowSuperUserPinInput] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
+
+  const hasConfiguredHashedOrCustomPin = Boolean(
+    (settings.adminPinHash && settings.adminPinSalt) ||
+      settings.hasAdminPinConfigured ||
+      (settings.adminPin &&
+        settings.adminPin.trim().length >= 4 &&
+        !isLegacyDefaultPinOrPass(settings.adminPin))
+  );
+  const hasConfiguredSuperUserPin = Boolean(
+    (settings.superUserPinHash && settings.superUserPinSalt) ||
+      settings.hasSuperUserPinConfigured
+  );
 
   // Save Feedback State
   const [justSaved, setJustSaved] = useState(false);
@@ -316,8 +335,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     const cp = settings.companyProfile;
     setLogoUrl(cp?.logoUrl || '');
     setLogoError(null);
-    setAdminPinDraft(settings.adminPin || '');
-    setConfirmAdminPinDraft(settings.adminPin || '');
+    setAdminPinDraft('');
+    setConfirmAdminPinDraft('');
+    setClearAdminPinRequested(false);
+    setSuperUserPinDraft('');
+    setConfirmSuperUserPinDraft('');
+    setClearSuperUserPinRequested(false);
     setPinError(null);
     setCompanyName(cp?.companyName || settings.storeName || '');
     setTagline(cp?.tagline || '');
@@ -544,16 +567,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setTiers(updated);
   };
 
-  const handleSave = (closeAfter = false) => {
+  const handleSave = async (closeAfter = false) => {
     const canEditRules = isAllowed('med_settings_cashback_rules');
     const canEditCompany = isAllowed('med_settings_company_profile');
     const canEditAdminPin = isAllowed('med_admin_role');
+    const canEditSuperUserPin = isAllowed('med_superuser');
 
-    const cleanedPin = canEditAdminPin ? adminPinDraft.trim() : settings.adminPin || '';
+    const cleanedPin = canEditAdminPin ? adminPinDraft.trim() : '';
     const cleanedConfirmPin = confirmAdminPinDraft.trim();
     if (canEditAdminPin && cleanedPin) {
-      if (cleanedPin.length < 4) {
-        setPinError('PIN Admin minimal 4 digit/karakter.');
+      if (cleanedPin.length < 6) {
+        setPinError('PIN Admin baru minimal 6 digit/karakter demi keamanan.');
+        setActiveSection('system');
+        setIsSecurityExpanded(true);
+        return;
+      }
+      if (isLegacyDefaultPinOrPass(cleanedPin)) {
+        setPinError('Jangan gunakan kombinasi PIN default lama.');
         setActiveSection('system');
         setIsSecurityExpanded(true);
         return;
@@ -565,7 +595,122 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         return;
       }
     }
+
+    const cleanedSuperPin = canEditSuperUserPin ? superUserPinDraft.trim() : '';
+    const cleanedConfirmSuperPin = confirmSuperUserPinDraft.trim();
+    if (canEditSuperUserPin && cleanedSuperPin) {
+      if (cleanedSuperPin.length < 6) {
+        setPinError('PIN Super User baru minimal 6 digit/karakter demi keamanan.');
+        setActiveSection('system');
+        setIsSecurityExpanded(true);
+        return;
+      }
+      if (isLegacyDefaultPinOrPass(cleanedSuperPin)) {
+        setPinError('Jangan gunakan kombinasi PIN default lama.');
+        setActiveSection('system');
+        setIsSecurityExpanded(true);
+        return;
+      }
+      if (cleanedSuperPin !== cleanedConfirmSuperPin) {
+        setPinError('Konfirmasi PIN Super User tidak cocok.');
+        setActiveSection('system');
+        setIsSecurityExpanded(true);
+        return;
+      }
+    }
+
+    if (cleanedPin && cleanedSuperPin && cleanedPin === cleanedSuperPin) {
+      setPinError('PIN Super User harus berbeda dengan PIN Admin agar peran dapat dibedakan.');
+      setActiveSection('system');
+      setIsSecurityExpanded(true);
+      return;
+    }
+
+    if (
+      cleanedSuperPin &&
+      !cleanedPin &&
+      !clearAdminPinRequested &&
+      settings.adminPinHash &&
+      settings.adminPinSalt
+    ) {
+      const sameAsAdmin = await verifySecretPbkdf2(
+        cleanedSuperPin,
+        settings.adminPinHash,
+        settings.adminPinSalt
+      );
+      if (sameAsAdmin) {
+        setPinError('PIN Super User tidak boleh sama dengan PIN Admin yang sedang aktif.');
+        setActiveSection('system');
+        setIsSecurityExpanded(true);
+        return;
+      }
+    }
+
+    if (
+      cleanedPin &&
+      !cleanedSuperPin &&
+      !clearSuperUserPinRequested &&
+      settings.superUserPinHash &&
+      settings.superUserPinSalt
+    ) {
+      const sameAsSuper = await verifySecretPbkdf2(
+        cleanedPin,
+        settings.superUserPinHash,
+        settings.superUserPinSalt
+      );
+      if (sameAsSuper) {
+        setPinError('PIN Admin tidak boleh sama dengan PIN Super User yang sedang aktif.');
+        setActiveSection('system');
+        setIsSecurityExpanded(true);
+        return;
+      }
+    }
+
     setPinError(null);
+
+    let nextPinHash = settings.adminPinHash;
+    let nextPinSalt = settings.adminPinSalt;
+    let nextLegacyPin = settings.adminPin;
+    let nextHasPinConfigured = Boolean(
+      (settings.adminPinHash && settings.adminPinSalt) ||
+        settings.hasAdminPinConfigured ||
+        (settings.adminPin && !isLegacyDefaultPinOrPass(settings.adminPin))
+    );
+
+    if (canEditAdminPin) {
+      if (cleanedPin) {
+        const hashed = await hashSecretPbkdf2(cleanedPin);
+        nextPinHash = hashed.hashHex;
+        nextPinSalt = hashed.saltHex;
+        nextLegacyPin = undefined;
+        nextHasPinConfigured = true;
+      } else if (clearAdminPinRequested) {
+        nextPinHash = undefined;
+        nextPinSalt = undefined;
+        nextLegacyPin = undefined;
+        nextHasPinConfigured = false;
+      }
+    }
+
+    let nextSuperPinHash = settings.superUserPinHash;
+    let nextSuperPinSalt = settings.superUserPinSalt;
+    let nextHasSuperPinConfigured = Boolean(
+      (settings.superUserPinHash && settings.superUserPinSalt) ||
+        settings.hasSuperUserPinConfigured
+    );
+
+    if (canEditSuperUserPin) {
+      if (cleanedSuperPin) {
+        const hashedSuper = await hashSecretPbkdf2(cleanedSuperPin);
+        nextSuperPinHash = hashedSuper.hashHex;
+        nextSuperPinSalt = hashedSuper.saltHex;
+        nextHasSuperPinConfigured = true;
+      } else if (clearSuperUserPinRequested) {
+        nextSuperPinHash = undefined;
+        nextSuperPinSalt = undefined;
+        nextHasSuperPinConfigured = false;
+      }
+    }
 
     const finalCompanyName = canEditCompany
       ? companyName.trim() || storeName.trim()
@@ -643,16 +788,34 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           claimValidityDays: safeValidityDays,
           storeName: finalCompanyName,
           companyProfile: updatedCompanyProfile,
-          adminPin: cleanedPin,
+          adminPin: nextLegacyPin,
+          adminPinHash: nextPinHash,
+          adminPinSalt: nextPinSalt,
+          hasAdminPinConfigured: nextHasPinConfigured,
+          superUserPinHash: nextSuperPinHash,
+          superUserPinSalt: nextSuperPinSalt,
+          hasSuperUserPinConfigured: nextHasSuperPinConfigured,
         }
       : {
           ...settings,
           storeName: finalCompanyName,
           companyProfile: updatedCompanyProfile,
-          adminPin: cleanedPin,
+          adminPin: nextLegacyPin,
+          adminPinHash: nextPinHash,
+          adminPinSalt: nextPinSalt,
+          hasAdminPinConfigured: nextHasPinConfigured,
+          superUserPinHash: nextSuperPinHash,
+          superUserPinSalt: nextSuperPinSalt,
+          hasSuperUserPinConfigured: nextHasSuperPinConfigured,
         };
 
     onSaveSettings(finalSettings);
+    setAdminPinDraft('');
+    setConfirmAdminPinDraft('');
+    setClearAdminPinRequested(false);
+    setSuperUserPinDraft('');
+    setConfirmSuperUserPinDraft('');
+    setClearSuperUserPinRequested(false);
     setJustSaved(true);
     window.setTimeout(() => setJustSaved(false), 3000);
     if (closeAfter) {
@@ -2885,29 +3048,50 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   )
                 )}
 
-                {/* Keamanan PIN Admin */}
-                {showAdminPinSection && (
-                  isPremiumLocked('med_admin_role') ? (
+                {/* Keamanan PIN Admin & Super User */}
+                {(showAdminPinSection || showSuperUserPinSection) && (
+                  isPremiumLocked('med_admin_role') && !showSuperUserPinSection ? (
                     renderSettingsPremiumCard(
                       'med_admin_role',
-                      'Keamanan PIN Akses Mode Admin',
-                      'Aktifkan lisensi untuk mengonfigurasi PIN keamanan Mode Admin.'
+                      'Keamanan PIN Akses Mode Admin & Super User',
+                      'Aktifkan lisensi untuk mengonfigurasi PIN keamanan Mode Admin & Super User.'
                     )
                   ) : (
                     <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-3">
                       <button
                         type="button"
                         onClick={() => setIsSecurityExpanded((prev) => !prev)}
-                        className="w-full flex items-center justify-between text-left"
+                        className="w-full flex items-center justify-between text-left gap-3"
                       >
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
                           <KeyRound className="w-4 h-4 text-slate-700 shrink-0" />
-                          <div>
+                          <div className="min-w-0">
                             <h3 className="font-bold text-slate-900 text-sm">
-                              Keamanan PIN Akses Mode Admin
+                              Keamanan PIN Mode Admin &amp; Super User
                             </h3>
                             <p className="text-xs text-slate-500">
-                              {settings.adminPin ? 'PIN Kustom Aktif' : 'Belum Diatur'} &middot; Untuk membuka Mode Admin dari Mode Petugas
+                              Admin:{' '}
+                              <span className="font-semibold text-slate-700">
+                                {clearAdminPinRequested
+                                  ? 'Akan direset'
+                                  : settings.adminPinHash && settings.adminPinSalt
+                                    ? 'Aktif (PBKDF2)'
+                                    : hasConfiguredHashedOrCustomPin
+                                      ? 'Aktif'
+                                      : 'Belum diatur'}
+                              </span>
+                              {showSuperUserPinSection && (
+                                <>
+                                  {' '}&middot; Super User:{' '}
+                                  <span className="font-semibold text-amber-700">
+                                    {clearSuperUserPinRequested
+                                      ? 'Akan direset'
+                                      : settings.superUserPinHash && settings.superUserPinSalt
+                                        ? 'Aktif (PBKDF2)'
+                                        : 'Belum diatur'}
+                                  </span>
+                                </>
+                              )}
                             </p>
                           </div>
                         </div>
@@ -2917,82 +3101,241 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       </button>
 
                       {isSecurityExpanded && (
-                        <div className="pt-4 border-t border-slate-100 space-y-3">
+                        <div className="pt-4 border-t border-slate-100 space-y-5">
                           {pinError && (
                             <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
                               {pinError}
                             </div>
                           )}
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                PIN Admin Baru (Min. 4 Digit)
-                              </label>
-                              <div className="relative">
-                                <input
-                                  type={showAdminPinInput ? 'text' : 'password'}
-                                  inputMode="numeric"
-                                  autoComplete="new-password"
-                                  value={adminPinDraft}
-                                  onChange={(e) => {
-                                    setAdminPinDraft(e.target.value);
-                                    if (pinError) setPinError(null);
-                                  }}
-                                  placeholder="Kosongkan jika tanpa PIN kustom"
-                                  className="w-full px-3 pr-9 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono tracking-wider focus:outline-hidden focus:ring-1 focus:ring-slate-900"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => setShowAdminPinInput((v) => !v)}
-                                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
-                                  aria-label="Toggle lihat PIN"
-                                >
-                                  {showAdminPinInput ? (
-                                    <EyeOff className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <Eye className="w-3.5 h-3.5" />
-                                  )}
-                                </button>
+                          {/* PIN Mode Admin */}
+                          {showAdminPinSection && (
+                            isPremiumLocked('med_admin_role') ? (
+                              renderSettingsPremiumCard(
+                                'med_admin_role',
+                                'PIN Akses Mode Admin',
+                                'Aktifkan lisensi untuk mengatur PIN Mode Admin.'
+                              )
+                            ) : (
+                              <div className="space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                                    <span className="text-xs font-bold text-slate-900">
+                                      PIN Mode Admin
+                                    </span>
+                                  </div>
+                                  <span className="text-[11px] font-medium text-slate-500">
+                                    {clearAdminPinRequested
+                                      ? 'PIN Admin akan dihapus saat disimpan'
+                                      : settings.adminPinHash && settings.adminPinSalt
+                                        ? 'Terenkripsi PBKDF2-SHA256'
+                                        : hasConfiguredHashedOrCustomPin
+                                          ? 'PIN Kustom Aktif'
+                                          : 'Belum Diatur'}
+                                  </span>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                      PIN Admin Baru (Min. 6 Digit)
+                                    </label>
+                                    <div className="relative">
+                                      <input
+                                        type={showAdminPinInput ? 'text' : 'password'}
+                                        inputMode="numeric"
+                                        autoComplete="new-password"
+                                        value={adminPinDraft}
+                                        onChange={(e) => {
+                                          setAdminPinDraft(e.target.value);
+                                          setClearAdminPinRequested(false);
+                                          if (pinError) setPinError(null);
+                                        }}
+                                        placeholder={
+                                          hasConfiguredHashedOrCustomPin
+                                            ? 'Kosongkan untuk mempertahankan PIN Admin'
+                                            : 'Masukkan minimal 6 digit angka...'
+                                        }
+                                        className="w-full px-3 pr-9 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono tracking-wider focus:outline-hidden focus:ring-1 focus:ring-slate-900"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => setShowAdminPinInput((v) => !v)}
+                                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                                        aria-label="Toggle lihat PIN Admin"
+                                      >
+                                        {showAdminPinInput ? (
+                                          <EyeOff className="w-3.5 h-3.5" />
+                                        ) : (
+                                          <Eye className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                      Konfirmasi PIN Admin Baru
+                                    </label>
+                                    <input
+                                      type={showAdminPinInput ? 'text' : 'password'}
+                                      inputMode="numeric"
+                                      autoComplete="new-password"
+                                      value={confirmAdminPinDraft}
+                                      onChange={(e) => {
+                                        setConfirmAdminPinDraft(e.target.value);
+                                        if (pinError) setPinError(null);
+                                      }}
+                                      placeholder="Ulangi PIN Admin baru..."
+                                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono tracking-wider focus:outline-hidden focus:ring-1 focus:ring-slate-900"
+                                    />
+                                  </div>
+                                </div>
+
+                                {(adminPinDraft || hasConfiguredHashedOrCustomPin) && (
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-[11px] text-slate-500 flex items-center gap-1">
+                                      <Lock className="w-3 h-3" />
+                                      {adminPinDraft
+                                        ? 'Tekan "Simpan Pengaturan" untuk meng-hash & menerapkan PIN Admin baru.'
+                                        : clearAdminPinRequested
+                                          ? 'Tekan "Simpan Pengaturan" untuk mereset PIN Admin.'
+                                          : 'PIN Admin tersimpan aman dalam bentuk hash PBKDF2-SHA256.'}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setAdminPinDraft('');
+                                        setConfirmAdminPinDraft('');
+                                        setClearAdminPinRequested(true);
+                                        setPinError(null);
+                                      }}
+                                      className="text-xs font-semibold text-rose-600 hover:text-rose-700 whitespace-nowrap"
+                                    >
+                                      Reset PIN Admin
+                                    </button>
+                                  </div>
+                                )}
                               </div>
-                            </div>
+                            )
+                          )}
 
-                            <div>
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Konfirmasi PIN Admin Baru
-                              </label>
-                              <input
-                                type={showAdminPinInput ? 'text' : 'password'}
-                                inputMode="numeric"
-                                autoComplete="new-password"
-                                value={confirmAdminPinDraft}
-                                onChange={(e) => {
-                                  setConfirmAdminPinDraft(e.target.value);
-                                  if (pinError) setPinError(null);
-                                }}
-                                placeholder="Ulangi PIN Admin..."
-                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono tracking-wider focus:outline-hidden focus:ring-1 focus:ring-slate-900"
-                              />
-                            </div>
-                          </div>
+                          {/* PIN Mode Super User */}
+                          {showSuperUserPinSection && (
+                            <div className="pt-4 border-t border-slate-100 space-y-3">
+                              {isPremiumLocked('med_superuser') ? (
+                                renderSettingsPremiumCard(
+                                  'med_superuser',
+                                  'PIN Mode Super User (Waktu & Jam Input)',
+                                  'Aktifkan lisensi untuk mengatur PIN Super User yang membuka detail tanggal dan jam penginputan.'
+                                )
+                              ) : (
+                                <>
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                      <Crown className="w-4 h-4 text-amber-600 shrink-0" />
+                                      <div>
+                                        <span className="text-xs font-bold text-slate-900">
+                                          PIN Mode Super User
+                                        </span>
+                                        <p className="text-[11px] text-slate-500">
+                                          Membuka akses Mode Admin penuh sekaligus menampilkan tanggal &amp; jam penginputan transaksi secara detail.
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <span className="text-[11px] font-medium text-amber-700">
+                                      {clearSuperUserPinRequested
+                                        ? 'PIN Super User akan direset saat disimpan'
+                                        : settings.superUserPinHash && settings.superUserPinSalt
+                                          ? 'Terenkripsi PBKDF2-SHA256'
+                                          : 'Belum Diatur'}
+                                    </span>
+                                  </div>
 
-                          {adminPinDraft && (
-                            <div className="flex items-center justify-between pt-1">
-                              <span className="text-[11px] text-slate-500 flex items-center gap-1">
-                                <Lock className="w-3 h-3" />
-                                Tekan &ldquo;Simpan Pengaturan&rdquo; untuk menerapkan PIN baru.
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setAdminPinDraft('');
-                                  setConfirmAdminPinDraft('');
-                                  setPinError(null);
-                                }}
-                                className="text-xs font-semibold text-rose-600 hover:text-rose-700"
-                              >
-                                Hapus PIN Kustom
-                              </button>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                        PIN Super User Baru (Min. 6 Digit)
+                                      </label>
+                                      <div className="relative">
+                                        <input
+                                          type={showSuperUserPinInput ? 'text' : 'password'}
+                                          inputMode="numeric"
+                                          autoComplete="new-password"
+                                          value={superUserPinDraft}
+                                          onChange={(e) => {
+                                            setSuperUserPinDraft(e.target.value);
+                                            setClearSuperUserPinRequested(false);
+                                            if (pinError) setPinError(null);
+                                          }}
+                                          placeholder={
+                                            hasConfiguredSuperUserPin
+                                              ? 'Kosongkan untuk mempertahankan PIN Super User'
+                                              : 'Masukkan minimal 6 digit angka...'
+                                          }
+                                          className="w-full px-3 pr-9 py-2 bg-amber-50/50 border border-amber-200 rounded-lg text-xs font-mono tracking-wider focus:outline-hidden focus:ring-1 focus:ring-amber-600"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => setShowSuperUserPinInput((v) => !v)}
+                                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                                          aria-label="Toggle lihat PIN Super User"
+                                        >
+                                          {showSuperUserPinInput ? (
+                                            <EyeOff className="w-3.5 h-3.5" />
+                                          ) : (
+                                            <Eye className="w-3.5 h-3.5" />
+                                          )}
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                        Konfirmasi PIN Super User Baru
+                                      </label>
+                                      <input
+                                        type={showSuperUserPinInput ? 'text' : 'password'}
+                                        inputMode="numeric"
+                                        autoComplete="new-password"
+                                        value={confirmSuperUserPinDraft}
+                                        onChange={(e) => {
+                                          setConfirmSuperUserPinDraft(e.target.value);
+                                          if (pinError) setPinError(null);
+                                        }}
+                                        placeholder="Ulangi PIN Super User baru..."
+                                        className="w-full px-3 py-2 bg-amber-50/50 border border-amber-200 rounded-lg text-xs font-mono tracking-wider focus:outline-hidden focus:ring-1 focus:ring-amber-600"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  {(superUserPinDraft || hasConfiguredSuperUserPin) && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="text-[11px] text-slate-500 flex items-center gap-1">
+                                        <Lock className="w-3 h-3" />
+                                        {superUserPinDraft
+                                          ? 'Tekan "Simpan Pengaturan" untuk meng-hash & menerapkan PIN Super User baru.'
+                                          : clearSuperUserPinRequested
+                                            ? 'Tekan "Simpan Pengaturan" untuk menonaktifkan PIN Super User.'
+                                            : 'Masukkan PIN ini pada dialog Masuk Mode Admin untuk mengaktifkan Mode Super User.'}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSuperUserPinDraft('');
+                                          setConfirmSuperUserPinDraft('');
+                                          setClearSuperUserPinRequested(true);
+                                          setPinError(null);
+                                        }}
+                                        className="text-xs font-semibold text-rose-600 hover:text-rose-700 whitespace-nowrap"
+                                      >
+                                        Reset PIN Super User
+                                      </button>
+                                    </div>
+                                  )}
+                                </>
+                              )}
                             </div>
                           )}
                         </div>

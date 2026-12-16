@@ -31,6 +31,7 @@ import {
   ActivationPackage,
   AppErrorLog,
   AppErrorStatus,
+  AuthorizedStaffRecord,
   CashbackSettings,
   CustomerMaster,
   DeveloperConfig,
@@ -38,9 +39,10 @@ import {
   Invoice,
   PackagePurchaseRequest,
   RedeemedLicense,
+  ServerAccessRole,
   TransactionNotification,
 } from '../types/cashback';
-import { DEFAULT_DEVELOPER_CONFIG, mergeDeveloperConfig } from '../utils/storage';
+import { DEFAULT_DEVELOPER_CONFIG, isLegacyDefaultPinOrPass, mergeDeveloperConfig } from '../utils/storage';
 import { reportCapturedError } from '../utils/errorLogger';
 
 // Export Project & Database Identifiers
@@ -159,10 +161,13 @@ export const DEVELOPER_COLLECTION = 'developer';
 export const PURCHASE_REQUESTS_COLLECTION = 'package_purchase_requests';
 export const ACTIVATION_CODES_COLLECTION = 'activation_codes';
 export const ERROR_LOGS_COLLECTION = 'error_logs';
+export const USERS_COLLECTION = 'users';
+export const AUTHORIZED_STAFF_COLLECTION = 'authorized_staff';
 export const MAIN_SETTINGS_DOC_ID = 'current_settings';
 export const SYSTEM_INFO_DOC_ID = 'database_info';
 export const DEVELOPER_CONFIG_DOC_ID = 'config';
 export const ACTIVE_LICENSE_DOC_ID = 'active_license';
+export const OWNER_DEVELOPER_EMAIL = 'assyfachanel99@gmail.com';
 
 // -------------------------------------------------------------
 // Connection test per skill requirements
@@ -299,10 +304,19 @@ export async function ensureFirestoreTablesExist(
       const devRef = doc(db, DEVELOPER_COLLECTION, DEVELOPER_CONFIG_DOC_ID);
       const devSnap = await getDoc(devRef);
       if (!devSnap.exists()) {
-        await setDoc(devRef, sanitizeForFirestore(DEFAULT_DEVELOPER_CONFIG));
+        const { password: _dropDefaultPass, ...safeDev } = DEFAULT_DEVELOPER_CONFIG;
+        await setDoc(devRef, sanitizeForFirestore(safeDev));
         seededTables.push('developer');
       } else {
         existingTables.push('developer');
+        const devData = devSnap.data() as Partial<DeveloperConfig>;
+        if (devData?.password && (isLegacyDefaultPinOrPass(devData.password) || (devData.passwordHash && devData.passwordSalt))) {
+          await setDoc(
+            devRef,
+            { password: deleteField(), updatedAt: new Date().toISOString() },
+            { merge: true }
+          ).catch(() => {});
+        }
       }
     } catch (e) {
       console.warn('Check developer table error:', e);
@@ -330,9 +344,18 @@ export async function ensureFirestoreTablesExist(
 export const seedFirestoreIfEmpty = ensureFirestoreTablesExist;
 
 // -------------------------------------------------------------
-// Authentication Helpers
+// Authentication Helpers & Server Role Resolution
 // -------------------------------------------------------------
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export function isVerifiedOwnerAccount(user: User | null): boolean {
+  return Boolean(
+    user?.emailVerified &&
+      user.email &&
+      user.email.trim().toLowerCase() === OWNER_DEVELOPER_EMAIL
+  );
+}
 
 export async function loginWithGoogle(): Promise<User> {
   try {
@@ -355,6 +378,178 @@ export async function logoutUser(): Promise<void> {
 
 export function onAuthUserChanged(callback: (user: User | null) => void): () => void {
   return onAuthStateChanged(auth, callback);
+}
+
+export interface ResolvedServerAccess {
+  authorized: boolean;
+  role: ServerAccessRole | null;
+  email: string;
+  isOwner: boolean;
+  reason?: string;
+}
+
+export async function resolveUserServerAccess(user: User): Promise<ResolvedServerAccess> {
+  const emailLower = (user.email || '').trim().toLowerCase();
+  if (!emailLower || !user.emailVerified) {
+    return {
+      authorized: false,
+      role: null,
+      email: emailLower,
+      isOwner: false,
+      reason: 'Akun Google belum memiliki alamat email terverifikasi.',
+    };
+  }
+
+  const isOwner = emailLower === OWNER_DEVELOPER_EMAIL;
+  const nowIso = new Date().toISOString();
+
+  if (isOwner) {
+    const ownerRole: ServerAccessRole = 'developer';
+    try {
+      await setDoc(
+        doc(db, USERS_COLLECTION, user.uid),
+        sanitizeForFirestore({
+          uid: user.uid,
+          email: emailLower,
+          displayName: user.displayName || 'Pemilik Aplikasi',
+          role: ownerRole,
+          updatedAt: nowIso,
+        }),
+        { merge: true }
+      );
+      await setDoc(
+        doc(db, AUTHORIZED_STAFF_COLLECTION, emailLower),
+        sanitizeForFirestore({
+          id: emailLower,
+          email: emailLower,
+          displayName: user.displayName || 'Pemilik & Developer Utama',
+          role: ownerRole,
+          isActive: true,
+          addedBy: 'system_owner',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }),
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Owner bootstrap sync warning:', err);
+    }
+    return {
+      authorized: true,
+      role: ownerRole,
+      email: emailLower,
+      isOwner: true,
+    };
+  }
+
+  try {
+    const staffSnap = await getDoc(doc(db, AUTHORIZED_STAFF_COLLECTION, emailLower));
+    if (!staffSnap.exists()) {
+      return {
+        authorized: false,
+        role: null,
+        email: emailLower,
+        isOwner: false,
+        reason: `Email "${emailLower}" belum terdaftar pada daftar Staf/Admin terotorisasi. Hubungi Pemilik Aplikasi (${OWNER_DEVELOPER_EMAIL}) untuk mengizinkan email ini di Console Developer.`,
+      };
+    }
+
+    const staffData = staffSnap.data() as Partial<AuthorizedStaffRecord>;
+    if (!staffData.isActive) {
+      return {
+        authorized: false,
+        role: null,
+        email: emailLower,
+        isOwner: false,
+        reason: `Akses akun "${emailLower}" sedang dinonaktifkan oleh Pemilik/Developer.`,
+      };
+    }
+
+    const resolvedRole: ServerAccessRole =
+      staffData.role === 'developer' || staffData.role === 'admin' ? staffData.role : 'petugas';
+
+    await setDoc(
+      doc(db, USERS_COLLECTION, user.uid),
+      sanitizeForFirestore({
+        uid: user.uid,
+        email: emailLower,
+        displayName: user.displayName || staffData.displayName || emailLower,
+        role: resolvedRole,
+        updatedAt: nowIso,
+      }),
+      { merge: true }
+    ).catch((err) => console.warn('User profile role sync warning:', err));
+
+    return {
+      authorized: true,
+      role: resolvedRole,
+      email: emailLower,
+      isOwner: false,
+    };
+  } catch (err) {
+    console.warn('resolveUserServerAccess error:', err);
+    return {
+      authorized: false,
+      role: null,
+      email: emailLower,
+      isOwner: false,
+      reason: 'Gagal memverifikasi izin staf di server. Pastikan koneksi internet aktif dan email Anda sudah diizinkan.',
+    };
+  }
+}
+
+export function subscribeFirestoreAuthorizedStaff(
+  onData: (staffList: AuthorizedStaffRecord[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const colRef = collection(db, AUTHORIZED_STAFF_COLLECTION);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items: AuthorizedStaffRecord[] = [];
+      snapshot.forEach((d) => {
+        items.push({
+          id: d.id,
+          ...(d.data() as Omit<AuthorizedStaffRecord, 'id'>),
+        } as AuthorizedStaffRecord);
+      });
+      items.sort((a, b) => (a.email || '').localeCompare(b.email || ''));
+      onData(items);
+    },
+    (error) => {
+      console.warn('Authorized staff onSnapshot warning:', error);
+      if (onError && error instanceof Error) onError(error);
+    }
+  );
+}
+
+export async function saveAuthorizedStaffToFirestore(record: AuthorizedStaffRecord): Promise<void> {
+  const cleanEmail = record.email.trim().toLowerCase();
+  const path = `${AUTHORIZED_STAFF_COLLECTION}/${cleanEmail}`;
+  try {
+    await setDoc(
+      doc(db, AUTHORIZED_STAFF_COLLECTION, cleanEmail),
+      sanitizeForFirestore({
+        ...record,
+        id: cleanEmail,
+        email: cleanEmail,
+        updatedAt: new Date().toISOString(),
+      }),
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteAuthorizedStaffFromFirestore(emailId: string): Promise<void> {
+  const cleanEmail = emailId.trim().toLowerCase();
+  const path = `${AUTHORIZED_STAFF_COLLECTION}/${cleanEmail}`;
+  try {
+    await deleteDoc(doc(db, AUTHORIZED_STAFF_COLLECTION, cleanEmail));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 // -------------------------------------------------------------
@@ -530,7 +725,13 @@ export function subscribeFirestoreSettings(
 export async function saveSettingsToFirestore(settings: CashbackSettings): Promise<void> {
   const path = `${SETTINGS_COLLECTION}/${MAIN_SETTINGS_DOC_ID}`;
   try {
-    const sanitized = sanitizeForFirestore(settings);
+    const { adminPin, ...rest } = settings;
+    const sanitized = sanitizeForFirestore(rest) as Record<string, unknown>;
+    // Only preserve a custom non-default PIN if PBKDF2 hash hasn't been configured yet;
+    // otherwise omit adminPin so full setDoc overwrites and removes legacy plaintext adminPin cleanly.
+    if (adminPin && !(settings.adminPinHash && settings.adminPinSalt) && !isLegacyDefaultPinOrPass(adminPin)) {
+      sanitized.adminPin = adminPin;
+    }
     const docRef = doc(db, SETTINGS_COLLECTION, MAIN_SETTINGS_DOC_ID);
     await setDoc(docRef, sanitized);
     console.log('[Firestore] Pengaturan cashback berhasil disimpan ke Cloud.');
@@ -685,10 +886,14 @@ export function subscribeFirestoreDeveloperConfig(
 export async function saveDeveloperConfigToFirestore(config: DeveloperConfig): Promise<void> {
   const path = `${DEVELOPER_COLLECTION}/${DEVELOPER_CONFIG_DOC_ID}`;
   try {
+    const { password: _dropPlaintextPass, ...safeConfig } = config;
     const sanitized = sanitizeForFirestore({
-      ...config,
+      ...safeConfig,
+      hasPasswordConfigured: Boolean(
+        config.hasPasswordConfigured || (config.passwordHash && config.passwordSalt)
+      ),
       updatedAt: new Date().toISOString(),
-    });
+    }) as Record<string, unknown>;
     const docRef = doc(db, DEVELOPER_COLLECTION, DEVELOPER_CONFIG_DOC_ID);
     await setDoc(docRef, sanitized);
   } catch (error) {
@@ -1426,3 +1631,147 @@ export async function clearErrorLogsInFirestore(logIds: string[]): Promise<void>
   }
 }
 
+export interface FirestoreCollectionProbeItem {
+  collection: string;
+  accessibleWithoutAuth: boolean;
+  blockedByRules: boolean;
+  note: string;
+}
+
+export interface FirestoreSecurityProbeResult {
+  checkedAt: string;
+  latencyMs: number;
+  projectId: string;
+  databaseId: string;
+  hasFirebaseAuthUser: boolean;
+  authEmail: string | null;
+  authEmailVerified: boolean;
+  unauthenticatedReadOpenCount: number;
+  collections: FirestoreCollectionProbeItem[];
+  probeError?: string;
+}
+
+/**
+ * Performs a non-destructive unauthenticated REST read probe against Firestore endpoints
+ * (explicitly WITHOUT sending any Authorization token) so even an authenticated Developer
+ * can verify that server-side firestore.rules reject anonymous/unauthenticated requests.
+ */
+export async function probeFirestoreSecurityExposure(): Promise<FirestoreSecurityProbeResult> {
+  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const currentUser = auth.currentUser;
+  const hasFirebaseAuthUser = Boolean(currentUser);
+  const restBase = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/${FIRESTORE_DATABASE_ID}/documents`;
+
+  const probeUnauthenticatedRest = async (
+    colName: string,
+    suffix: string,
+    isCollectionQuery = false
+  ): Promise<FirestoreCollectionProbeItem> => {
+    try {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? window.setTimeout(() => controller.abort(), 5000) : null;
+      const response = isCollectionQuery
+        ? await fetch(`${restBase}:runQuery`, {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              structuredQuery: {
+                from: [{ collectionId: colName }],
+                limit: 1,
+              },
+            }),
+            signal: controller?.signal,
+          })
+        : await fetch(`${restBase}/${colName}${suffix}`, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+            },
+            signal: controller?.signal,
+          });
+      if (timer !== null) window.clearTimeout(timer);
+
+      if (response.status === 401 || response.status === 403) {
+        return {
+          collection: colName,
+          accessibleWithoutAuth: false,
+          blockedByRules: true,
+          note: `Ditolak server Firestore tanpa login (HTTP ${response.status} Forbidden).`,
+        };
+      }
+
+      if (response.ok) {
+        return {
+          collection: colName,
+          accessibleWithoutAuth: true,
+          blockedByRules: false,
+          note: `Akses aktif tanpa login email (HTTP ${response.status} · validasi skema rules terpasang).`,
+        };
+      }
+
+      if (response.status === 404) {
+        return {
+          collection: colName,
+          accessibleWithoutAuth: true,
+          blockedByRules: false,
+          note: 'Endpoint baca langsung diizinkan aturan Firestore (HTTP 404 dokumen tidak ada).',
+        };
+      }
+
+      return {
+        collection: colName,
+        accessibleWithoutAuth: false,
+        blockedByRules: false,
+        note: `Status respons server: HTTP ${response.status}.`,
+      };
+    } catch (err: any) {
+      const msg = String(err?.message || err || '');
+      return {
+        collection: colName,
+        accessibleWithoutAuth: false,
+        blockedByRules: false,
+        note: `Probe REST tidak terjangkau (${msg.slice(0, 70)}).`,
+      };
+    }
+  };
+
+  try {
+    const results = await Promise.all([
+      probeUnauthenticatedRest(SETTINGS_COLLECTION, `/${MAIN_SETTINGS_DOC_ID}`),
+      probeUnauthenticatedRest(DEVELOPER_COLLECTION, `/${DEVELOPER_CONFIG_DOC_ID}`),
+      probeUnauthenticatedRest(INVOICES_COLLECTION, '', true),
+      probeUnauthenticatedRest(CUSTOMERS_COLLECTION, '', true),
+      probeUnauthenticatedRest(ACTIVATION_CODES_COLLECTION, '', true),
+    ]);
+
+    const endedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return {
+      checkedAt: new Date().toISOString(),
+      latencyMs: Math.max(1, Math.round(endedAt - startedAt)),
+      projectId: FIREBASE_PROJECT_ID,
+      databaseId: FIRESTORE_DATABASE_ID,
+      hasFirebaseAuthUser,
+      authEmail: currentUser?.email || null,
+      authEmailVerified: Boolean(currentUser?.emailVerified),
+      unauthenticatedReadOpenCount: results.filter((r) => r.accessibleWithoutAuth).length,
+      collections: results,
+    };
+  } catch (err: any) {
+    const endedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return {
+      checkedAt: new Date().toISOString(),
+      latencyMs: Math.max(1, Math.round(endedAt - startedAt)),
+      projectId: FIREBASE_PROJECT_ID,
+      databaseId: FIRESTORE_DATABASE_ID,
+      hasFirebaseAuthUser,
+      authEmail: currentUser?.email || null,
+      authEmailVerified: Boolean(currentUser?.emailVerified),
+      unauthenticatedReadOpenCount: 0,
+      collections: [],
+      probeError: err?.message || 'Gagal menjalankan probe keamanan Firestore.',
+    };
+  }
+}

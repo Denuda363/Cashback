@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Terminal,
   Sliders,
@@ -29,18 +29,26 @@ import {
   Clock,
   Ban as BanIcon,
   Bug,
+  ShieldAlert,
+  UserPlus,
+  Users,
 } from 'lucide-react';
 import {
   ActivationCodeRecord,
   ActivationPackage,
   AppErrorLog,
   AppErrorStatus,
+  AuthorizedStaffRecord,
+  CashbackSettings,
+  CustomerMaster,
   DeveloperConfig,
   FeatureCategory,
   FeatureSize,
   FeatureState,
+  Invoice,
   PackagePurchaseRequest,
   PurchaseRequestStatus,
+  ServerAccessRole,
 } from '../types/cashback';
 import {
   FEATURE_CATEGORY_LABELS,
@@ -48,21 +56,35 @@ import {
   FEATURE_SIZE_LABELS,
 } from '../data/featureRegistry';
 import { formatRupiah } from '../utils/cashbackCalculator';
-import { DEFAULT_DEVELOPER_CONFIG } from '../utils/storage';
+import { hashSecretPbkdf2 } from '../utils/cryptoAuth';
+import {
+  DEFAULT_DEVELOPER_CONFIG,
+  isDeveloperPasswordConfigured,
+  isLegacyDefaultPinOrPass,
+} from '../utils/storage';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DeveloperErrorLogPanel } from './DeveloperErrorLogPanel';
+import { DeveloperSecurityAuditPanel } from './DeveloperSecurityAuditPanel';
 
-type ConsoleSection = 'features' | 'packages' | 'orders' | 'errors' | 'account';
+type ConsoleSection = 'features' | 'packages' | 'orders' | 'errors' | 'security' | 'account';
 
 interface DeveloperConsolePageProps {
   developerConfig: DeveloperConfig;
+  settings: CashbackSettings;
+  invoices: Invoice[];
+  customers: CustomerMaster[];
   purchaseRequests: PackagePurchaseRequest[];
   activationCodes: ActivationCodeRecord[];
   errorLogs: AppErrorLog[];
+  authorizedStaffList?: AuthorizedStaffRecord[];
+  currentAuthEmail?: string | null;
+  isOwnerVerified?: boolean;
   isSavingCloud?: boolean;
   developerBypassLocks: boolean;
   onToggleBypassLocks: (bypass: boolean) => void;
   onUpdateConfig: (nextConfig: DeveloperConfig, toastText?: string) => Promise<void>;
+  onSaveAuthorizedStaff?: (record: AuthorizedStaffRecord) => Promise<void>;
+  onDeleteAuthorizedStaff?: (emailId: string) => Promise<void>;
   onApprovePurchaseRequest: (request: PackagePurchaseRequest, developerNote?: string) => Promise<void>;
   onRejectPurchaseRequest: (request: PackagePurchaseRequest, developerNote?: string) => Promise<void>;
   onIssueSingleUseCode: (pkg: ActivationPackage, issuedToName?: string) => Promise<ActivationCodeRecord>;
@@ -87,13 +109,21 @@ const generateRandomCode = (prefix = 'DENUDA') => {
 
 export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
   developerConfig,
+  settings,
+  invoices,
+  customers,
   purchaseRequests,
   activationCodes,
   errorLogs,
+  authorizedStaffList = [],
+  currentAuthEmail = null,
+  isOwnerVerified = false,
   isSavingCloud = false,
   developerBypassLocks,
   onToggleBypassLocks,
   onUpdateConfig,
+  onSaveAuthorizedStaff,
+  onDeleteAuthorizedStaff,
   onApprovePurchaseRequest,
   onRejectPurchaseRequest,
   onIssueSingleUseCode,
@@ -141,16 +171,27 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
   const [copiedPkgId, setCopiedPkgId] = useState<string | null>(null);
   const [isPackageFormOpen, setIsPackageFormOpen] = useState(false);
 
-  // Account & Paywall Settings State
+  // Account & Paywall Settings State (never prefill raw password from stored hash)
   const [devUsername, setDevUsername] = useState(developerConfig.username);
-  const [devPassword, setDevPassword] = useState(developerConfig.password);
-  const [devPasswordConfirm, setDevPasswordConfirm] = useState(developerConfig.password);
+  const [devPassword, setDevPassword] = useState('');
+  const [devPasswordConfirm, setDevPasswordConfirm] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [devDisplayName, setDevDisplayName] = useState(developerConfig.developerName);
   const [devDisplayTitle, setDevDisplayTitle] = useState(developerConfig.developerTitle);
   const [devWhatsapp, setDevWhatsapp] = useState(developerConfig.developerWhatsapp);
   const [devInstructions, setDevInstructions] = useState(developerConfig.purchaseInstructions);
   const [accountFeedback, setAccountFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Authorized Staff Management State
+  const [staffEmailInput, setStaffEmailInput] = useState('');
+  const [staffNameInput, setStaffNameInput] = useState('');
+  const [staffRoleInput, setStaffRoleInput] = useState<ServerAccessRole>('petugas');
+  const [isSavingStaff, setIsSavingStaff] = useState(false);
+  const [staffFeedback, setStaffFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    setDevUsername(developerConfig.username);
+  }, [developerConfig.username]);
 
   const getState = (featureId: string): FeatureState =>
     developerConfig.featureStates?.[featureId] || 'enabled';
@@ -413,25 +454,58 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
     const cleanUser = devUsername.trim();
     const cleanPass = devPassword.trim();
     const cleanConfirm = devPasswordConfirm.trim();
+    const alreadyHasPassword = isDeveloperPasswordConfigured(developerConfig);
 
     if (cleanUser.length < 3) {
       setAccountFeedback({ type: 'err', text: 'Username Developer minimal 3 karakter.' });
       return;
     }
-    if (cleanPass.length < 4) {
-      setAccountFeedback({ type: 'err', text: 'Password Developer minimal 4 karakter.' });
+
+    if (!cleanPass && !alreadyHasPassword) {
+      setAccountFeedback({
+        type: 'err',
+        text: 'Password Developer belum diatur. Masukkan password baru minimal 10 karakter.',
+      });
       return;
     }
-    if (cleanPass !== cleanConfirm) {
-      setAccountFeedback({ type: 'err', text: 'Konfirmasi password tidak cocok.' });
-      return;
+
+    if (cleanPass) {
+      if (cleanPass.length < 10) {
+        setAccountFeedback({
+          type: 'err',
+          text: 'Password Developer baru minimal 10 karakter kombinasi huruf/angka/simbol.',
+        });
+        return;
+      }
+      if (isLegacyDefaultPinOrPass(cleanPass)) {
+        setAccountFeedback({
+          type: 'err',
+          text: 'Jangan gunakan password bawaan lama.',
+        });
+        return;
+      }
+      if (cleanPass !== cleanConfirm) {
+        setAccountFeedback({ type: 'err', text: 'Konfirmasi password tidak cocok.' });
+        return;
+      }
+    }
+
+    let nextHash = developerConfig.passwordHash;
+    let nextSalt = developerConfig.passwordSalt;
+    if (cleanPass) {
+      const hashed = await hashSecretPbkdf2(cleanPass);
+      nextHash = hashed.hashHex;
+      nextSalt = hashed.saltHex;
     }
 
     await onUpdateConfig(
       {
         ...developerConfig,
         username: cleanUser,
-        password: cleanPass,
+        password: '',
+        passwordHash: nextHash,
+        passwordSalt: nextSalt,
+        hasPasswordConfigured: Boolean(nextHash && nextSalt),
         developerName: devDisplayName.trim() || 'Denuda',
         developerTitle: devDisplayTitle.trim() || 'Developer & Pencipta Aplikasi',
         developerWhatsapp: devWhatsapp.trim(),
@@ -441,10 +515,52 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
       },
       'Pengaturan akun Developer & info Paywall berhasil disimpan.'
     );
+    setDevPassword('');
+    setDevPasswordConfirm('');
     setAccountFeedback({
       type: 'ok',
-      text: 'Kredensial Developer dan informasi pembelian paket berhasil diperbarui & disinkronkan.',
+      text: cleanPass
+        ? 'Password Developer berhasil di-hash (PBKDF2-SHA256) dan info Paywall disinkronkan ke Cloud.'
+        : 'Informasi profil Developer & Paywall berhasil diperbarui.',
     });
+  };
+
+  const handleAddAuthorizedStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveAuthorizedStaff) return;
+    setStaffFeedback(null);
+    const emailClean = staffEmailInput.trim().toLowerCase();
+    if (!emailClean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailClean)) {
+      setStaffFeedback({ type: 'err', text: 'Masukkan alamat email Google yang valid.' });
+      return;
+    }
+    setIsSavingStaff(true);
+    try {
+      const nowIso = new Date().toISOString();
+      await onSaveAuthorizedStaff({
+        id: emailClean,
+        email: emailClean,
+        displayName: staffNameInput.trim() || undefined,
+        role: staffRoleInput,
+        isActive: true,
+        addedBy: currentAuthEmail || developerConfig.developerName || 'Owner',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      setStaffEmailInput('');
+      setStaffNameInput('');
+      setStaffFeedback({
+        type: 'ok',
+        text: `Akun Google "${emailClean}" ditambahkan dengan peran ${staffRoleInput.toUpperCase()}.`,
+      });
+    } catch (err) {
+      setStaffFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan daftar staf terotorisasi.',
+      });
+    } finally {
+      setIsSavingStaff(false);
+    }
   };
 
   const pendingOrdersCount = useMemo(
@@ -456,6 +572,21 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
     () => errorLogs.filter((l) => l.status !== 'resolved').length,
     [errorLogs]
   );
+
+  const securityHighlightCount = useMemo(() => {
+    let count = 0;
+    const hasDevHash = Boolean(developerConfig.passwordHash && developerConfig.passwordSalt);
+    const hasAdminHash = Boolean(settings.adminPinHash && settings.adminPinSalt);
+    if (!hasDevHash || !hasAdminHash) count += 1;
+    if (developerBypassLocks) count += 1;
+    return count;
+  }, [
+    developerConfig.passwordHash,
+    developerConfig.passwordSalt,
+    settings.adminPinHash,
+    settings.adminPinSalt,
+    developerBypassLocks,
+  ]);
 
   const filteredOrders = useMemo(() => {
     if (orderStatusFilter === 'all') return purchaseRequests;
@@ -542,6 +673,7 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
     packages: 'Paket Aktivasi & Katalog',
     orders: 'Pesanan Pembelian & Kode 1x Pakai (ACC)',
     errors: 'Log Error & Diagnosa Bug',
+    security: 'Audit Celah Keamanan & Solusi',
     account: 'Akun & Pengaturan Paywall',
   };
 
@@ -673,6 +805,31 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
               }`}
             >
               {unresolvedErrorsCount > 0 ? unresolvedErrorsCount : errorLogs.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSection('security');
+              setIsMobileSidebarOpen(false);
+            }}
+            className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+              section === 'security'
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <ShieldAlert className={`w-4 h-4 shrink-0 ${section === 'security' ? 'text-amber-300' : 'text-slate-500'}`} />
+              <span className="truncate">Cek Keamanan</span>
+            </span>
+            <span
+              className={`font-mono tabular-nums text-[11px] font-bold ${
+                section === 'security' ? 'text-amber-300' : 'text-amber-700'
+              }`}
+            >
+              {securityHighlightCount}
             </span>
           </button>
 
@@ -1786,7 +1943,26 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
           )}
 
           {/* ===============================================================
-           * SECTION 5: DEVELOPER ACCOUNT, CREDENTIALS & PAYWALL SETTINGS
+           * SECTION 5: SECURITY VULNERABILITY AUDIT & REMEDIATION
+           * =============================================================== */}
+          {section === 'security' && (
+            <DeveloperSecurityAuditPanel
+              developerConfig={developerConfig}
+              settings={settings}
+              invoices={invoices}
+              customers={customers}
+              activationCodes={activationCodes}
+              purchaseRequests={purchaseRequests}
+              errorLogs={errorLogs}
+              developerBypassLocks={developerBypassLocks}
+              onToggleBypassLocks={onToggleBypassLocks}
+              onUpdateConfig={onUpdateConfig}
+              onJumpToAccountSection={() => setSection('account')}
+            />
+          )}
+
+          {/* ===============================================================
+           * SECTION 6: DEVELOPER ACCOUNT, CREDENTIALS & PAYWALL SETTINGS
            * =============================================================== */}
           {section === 'account' && (
             <div className="space-y-5">
@@ -1892,13 +2068,19 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
 
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">
-                      Password Login Developer
+                      Password Developer Baru (Min. 10 Karakter)
                     </label>
                     <div className="relative">
                       <input
                         type={showPass ? 'text' : 'password'}
+                        autoComplete="new-password"
                         value={devPassword}
                         onChange={(e) => setDevPassword(e.target.value)}
+                        placeholder={
+                          isDeveloperPasswordConfigured(developerConfig)
+                            ? 'Kosongkan untuk mempertahankan password hash saat ini'
+                            : 'Masukkan password baru minimal 10 karakter...'
+                        }
                         className="w-full pl-3 pr-9 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono font-bold text-slate-900 focus:outline-hidden focus:ring-1 focus:ring-slate-900"
                       />
                       <button
@@ -1917,8 +2099,10 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
                     </label>
                     <input
                       type={showPass ? 'text' : 'password'}
+                      autoComplete="new-password"
                       value={devPasswordConfirm}
                       onChange={(e) => setDevPasswordConfirm(e.target.value)}
+                      placeholder="Ulangi password baru..."
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono font-bold text-slate-900 focus:outline-hidden focus:ring-1 focus:ring-slate-900"
                     />
                   </div>
@@ -1966,15 +2150,15 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
                     type="button"
                     onClick={() => {
                       setDevUsername(DEFAULT_DEVELOPER_CONFIG.username);
-                      setDevPassword(DEFAULT_DEVELOPER_CONFIG.password);
-                      setDevPasswordConfirm(DEFAULT_DEVELOPER_CONFIG.password);
+                      setDevPassword('');
+                      setDevPasswordConfirm('');
                       setDevDisplayName(DEFAULT_DEVELOPER_CONFIG.developerName);
                       setDevDisplayTitle(DEFAULT_DEVELOPER_CONFIG.developerTitle);
                     }}
-                    className="px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold flex items-center gap-1.5"
+                    className="px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Isi Ulang Default</span>
+                    <span>Reset Identitas Profil</span>
                   </button>
 
                   <button
@@ -1986,6 +2170,164 @@ export const DeveloperConsolePage: React.FC<DeveloperConsolePageProps> = ({
                   </button>
                 </div>
               </form>
+
+              {/* Authorized Google Accounts (Optional RBAC Allowlist when Google Owner Auth is active) */}
+              {isOwnerVerified && onSaveAuthorizedStaff && (
+                <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4 text-xs">
+                  <div className="pb-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                        <Users className="w-4 h-4 text-emerald-700" />
+                        <span>Daftar Akun Google Staf &amp; Admin Terotorisasi</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Hanya akun Google terverifikasi yang terdaftar di bawah ini (atau pemilik utama{' '}
+                        <span className="font-mono font-semibold text-slate-700">assyfachanel99@gmail.com</span>) yang diizinkan masuk dan membaca database Firestore.
+                      </p>
+                    </div>
+                    <span className="font-mono text-[11px] font-bold text-slate-600 whitespace-nowrap shrink-0">
+                      {authorizedStaffList.length} Akun Terdaftar
+                    </span>
+                  </div>
+
+                  {staffFeedback && (
+                    <div
+                      className={`p-3 rounded-xl border flex items-center gap-2 font-medium ${
+                        staffFeedback.type === 'ok'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-rose-50 border-rose-200 text-rose-700'
+                      }`}
+                    >
+                      {staffFeedback.type === 'ok' ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{staffFeedback.text}</span>
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={handleAddAuthorizedStaff}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+                  >
+                    <div className="sm:col-span-5">
+                      <label className="block font-bold text-slate-700 mb-1">
+                        Email Akun Google Staf
+                      </label>
+                      <input
+                        type="email"
+                        value={staffEmailInput}
+                        onChange={(e) => setStaffEmailInput(e.target.value)}
+                        placeholder="contoh: kasir.toko@gmail.com"
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-medium text-slate-900 focus:outline-hidden focus:ring-1 focus:ring-slate-900"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block font-bold text-slate-700 mb-1">
+                        Nama / Label Staf
+                      </label>
+                      <input
+                        type="text"
+                        value={staffNameInput}
+                        onChange={(e) => setStaffNameInput(e.target.value)}
+                        placeholder="Contoh: Kasir Cabang 1"
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-hidden focus:ring-1 focus:ring-slate-900"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block font-bold text-slate-700 mb-1">Peran Server</label>
+                      <select
+                        value={staffRoleInput}
+                        onChange={(e) => setStaffRoleInput(e.target.value as ServerAccessRole)}
+                        className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-800 focus:outline-hidden focus:ring-1 focus:ring-slate-900"
+                      >
+                        <option value="petugas">Petugas</option>
+                        <option value="admin">Admin</option>
+                        {isOwnerVerified && <option value="developer">Developer</option>}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <button
+                        type="submit"
+                        disabled={isSavingStaff}
+                        className="w-full px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>{isSavingStaff ? 'Menyimpan...' : 'Tambah'}</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-100">
+                    {authorizedStaffList.length === 0 ? (
+                      <div className="p-4 text-center text-slate-500">
+                        Belum ada akun staf tambahan. Pemilik utama ({currentAuthEmail || 'assyfachanel99@gmail.com'}) tetap terverifikasi otomatis oleh aturan Firestore.
+                      </div>
+                    ) : (
+                      authorizedStaffList.map((staff) => {
+                        const isPrimaryOwner =
+                          staff.email.trim().toLowerCase() === 'assyfachanel99@gmail.com';
+                        return (
+                          <div
+                            key={staff.id}
+                            className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono font-bold text-slate-900">
+                                  {staff.email}
+                                </span>
+                                <span className="text-[11px] font-bold uppercase text-emerald-700">
+                                  &middot; {staff.role}
+                                </span>
+                                <span
+                                  className={`text-[11px] font-semibold ${
+                                    staff.isActive ? 'text-emerald-700' : 'text-rose-700'
+                                  }`}
+                                >
+                                  &middot; {staff.isActive ? 'Aktif' : 'Nonaktif'}
+                                </span>
+                              </div>
+                              {staff.displayName && (
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  {staff.displayName}
+                                </div>
+                              )}
+                            </div>
+
+                            {!isPrimaryOwner && (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onSaveAuthorizedStaff({
+                                      ...staff,
+                                      isActive: !staff.isActive,
+                                    })
+                                  }
+                                  className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 whitespace-nowrap"
+                                >
+                                  {staff.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                                </button>
+                                {onDeleteAuthorizedStaff && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteAuthorizedStaff(staff.id)}
+                                    className="px-2.5 py-1 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-semibold text-rose-700 whitespace-nowrap"
+                                  >
+                                    Hapus
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </section>
+              )}
             </div>
           )}
         </main>

@@ -1,100 +1,116 @@
 {
   "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Profil pengguna Google terverifikasi beserta peran resmi yang ditetapkan server",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["petugas", "admin", "developer"] },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["uid", "email", "role", "updatedAt"]
+    },
+    "AuthorizedStaff": {
+      "title": "AuthorizedStaff",
+      "description": "Daftar putih akun Google staf, admin, dan developer yang diizinkan mengakses data toko",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "email": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["petugas", "admin", "developer"] },
+        "isActive": { "type": "boolean" },
+        "addedBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "email", "role", "isActive", "createdAt", "updatedAt"]
+    },
     "Invoice": {
       "title": "Invoice",
       "description": "Faktur pembelian konsumen dengan kalkulasi cashback",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "invoiceNumber": { "type": "string" },
-        "date": { "type": "string" },
-        "customerName": { "type": "string" },
-        "customerPhone": { "type": "string" },
-        "customerEmail": { "type": "string" },
-        "category": { "type": "string" },
-        "itemsDescription": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "date": { "type": "string", "maxLength": 20 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "customerEmail": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "itemsDescription": { "type": "string", "maxLength": 1000 },
         "purchaseAmount": { "type": "number" },
         "cashbackPercentage": { "type": "number" },
         "cashbackAmount": { "type": "number" },
         "claimStatus": { "type": "string", "enum": ["pending", "ready", "disbursed"] },
         "payoutMethod": { "type": "string", "enum": ["transfer_bank", "e_wallet", "potongan_belanja", "tunai"] },
-        "disbursedDate": { "type": "string" },
-        "disbursedAt": { "type": "string" },
-        "recipientName": { "type": "string" },
-        "disbursedBy": { "type": "string", "description": "Nama petugas yang menyerahkan cashback" },
-        "disbursementProofPhoto": { "type": "string" },
-        "disbursementSignature": { "type": "string" },
-        "disbursementNotes": { "type": "string" },
+        "disbursedDate": { "type": "string", "maxLength": 20 },
+        "disbursedAt": { "type": "string", "maxLength": 40 },
+        "recipientName": { "type": "string", "maxLength": 120 },
+        "disbursedBy": { "type": "string", "description": "Nama petugas yang menyerahkan cashback", "maxLength": 120 },
+        "disbursementProofPhoto": { "type": "string", "maxLength": 900000 },
+        "disbursementSignature": { "type": "string", "maxLength": 300000 },
+        "disbursementNotes": { "type": "string", "maxLength": 500 },
         "getParcel": { "type": "boolean" },
         "benefitType": { "type": "string", "enum": ["cashback_parcel", "cashback_only", "parcel_only"] },
-        "notes": { "type": "string" },
-        "createdAt": { "type": "string" }
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 40 }
       },
-      "required": ["invoiceNumber", "date", "customerName", "customerPhone", "purchaseAmount", "cashbackPercentage", "cashbackAmount", "claimStatus", "payoutMethod"]
+      "required": ["invoiceNumber", "date", "customerName", "purchaseAmount", "cashbackPercentage", "cashbackAmount", "claimStatus", "payoutMethod"]
     },
     "CustomerMaster": {
       "title": "CustomerMaster",
       "description": "Master data konsumen toko",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "customerCode": { "type": "string" },
-        "name": { "type": "string" },
-        "phone": { "type": "string" },
-        "email": { "type": "string" },
-        "city": { "type": "string" },
-        "address": { "type": "string" },
-        "bankName": { "type": "string" },
-        "bankAccountNumber": { "type": "string" },
-        "bankAccountHolder": { "type": "string" },
-        "eWalletType": { "type": "string" },
-        "eWalletNumber": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "customerCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "city": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 300 },
+        "bankName": { "type": "string", "maxLength": 80 },
+        "bankAccountNumber": { "type": "string", "maxLength": 60 },
+        "bankAccountHolder": { "type": "string", "maxLength": 120 },
+        "eWalletType": { "type": "string", "maxLength": 60 },
+        "eWalletNumber": { "type": "string", "maxLength": 60 },
         "preferredPayoutMethod": { "type": "string", "enum": ["transfer_bank", "e_wallet", "potongan_belanja", "tunai"] },
-        "joinedDate": { "type": "string" },
-        "createdAt": { "type": "string" },
+        "joinedDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "maxLength": 40 },
         "isActive": { "type": "boolean" },
-        "notes": { "type": "string" }
+        "notes": { "type": "string", "maxLength": 500 }
       },
-      "required": ["customerCode", "name", "phone", "joinedDate", "isActive"]
+      "required": ["customerCode", "name", "isActive"]
     },
     "CashbackSettings": {
       "title": "CashbackSettings",
-      "description": "Pengaturan persentase dan kebijakan toko",
+      "description": "Pengaturan persentase, profil usaha, dan hash PBKDF2 PIN Admin",
       "type": "object",
       "properties": {
         "mode": { "type": "string", "enum": ["flat", "tiered"] },
         "flatPercentage": { "type": "number" },
+        "tiers": { "type": "array" },
         "minPurchaseAmount": { "type": "number" },
         "maxCashbackPerTransaction": { "type": "number" },
         "rounding": { "type": "string", "enum": ["exact", "round_hundred", "round_thousand"] },
         "claimValidityDays": { "type": "number" },
-        "storeName": { "type": "string" },
-        "currency": { "type": "string" },
+        "storeName": { "type": "string", "maxLength": 120 },
+        "currency": { "type": "string", "maxLength": 12 },
         "minSpendForParcel": { "type": "number" },
-        "excludedCustomerNames": { "type": "array", "items": { "type": "string" } },
+        "excludedCustomerNames": { "type": "array" },
         "customerBenefitOverrides": { "type": "object", "description": "Pengaturan paket hak manual per konsumen" },
         "customerCashbackOverrides": { "type": "object", "description": "Edit manual / pembulatan total cashback per konsumen" },
-        "companyProfile": {
-          "type": "object",
-          "properties": {
-            "companyName": { "type": "string" },
-            "logoUrl": { "type": "string", "description": "Data URL logo perusahaan terkompresi" },
-            "tagline": { "type": "string" },
-            "address": { "type": "string" },
-            "city": { "type": "string" },
-            "phone": { "type": "string" },
-            "email": { "type": "string" },
-            "website": { "type": "string" },
-            "taxNumber": { "type": "string" },
-            "picName": { "type": "string" },
-            "picTitle": { "type": "string" },
-            "bankName": { "type": "string" },
-            "bankAccountNumber": { "type": "string" },
-            "bankAccountHolder": { "type": "string" },
-            "footerNotes": { "type": "string" }
-          }
-        },
-        "adminPin": { "type": "string", "description": "PIN rahasia untuk akses mode admin" }
+        "companyProfile": { "type": "object" },
+        "adminPinHash": { "type": "string", "maxLength": 128 },
+        "adminPinSalt": { "type": "string", "maxLength": 64 },
+        "hasAdminPinConfigured": { "type": "boolean" },
+        "superUserPinHash": { "type": "string", "maxLength": 128 },
+        "superUserPinSalt": { "type": "string", "maxLength": 64 },
+        "hasSuperUserPinConfigured": { "type": "boolean" }
       },
       "required": ["mode", "flatPercentage", "minPurchaseAmount", "rounding", "claimValidityDays", "storeName", "currency"]
     },
@@ -103,41 +119,51 @@
       "description": "Metadata sistem database dan status koneksi",
       "type": "object",
       "properties": {
-        "appName": { "type": "string" },
-        "version": { "type": "string" },
-        "status": { "type": "string" },
-        "createdAt": { "type": "string" },
-        "lastSyncAt": { "type": "string" },
+        "appName": { "type": "string", "maxLength": 100 },
+        "version": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "maxLength": 40 },
+        "isInitialized": { "type": "boolean" },
+        "databaseId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "lastSyncAt": { "type": "string", "maxLength": 40 },
+        "lastWipedAt": { "type": "string", "maxLength": 40 },
+        "lastRestoredAt": { "type": "string", "maxLength": 40 },
+        "totalInvoices": { "type": "number" },
+        "totalCustomers": { "type": "number" },
+        "totalInvoicesInCloud": { "type": "number" },
+        "totalCustomersInCloud": { "type": "number" },
+        "manualSyncTriggered": { "type": "boolean" },
         "tables": { "type": "array" }
       },
-      "required": ["appName", "status", "lastSyncAt"]
+      "required": ["appName", "status"]
     },
     "DisbursementCancelRequest": {
       "title": "DisbursementCancelRequest",
       "description": "Pengajuan pembatalan pencairan cashback dari petugas kepada admin",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "customerName": { "type": "string" },
-        "customerCode": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerCode": { "type": "string", "maxLength": 40 },
         "amount": { "type": "number" },
-        "requestedBy": { "type": "string" },
-        "reason": { "type": "string" },
+        "requestedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected", "executed"] },
-        "requestedAt": { "type": "string" },
-        "reviewedAt": { "type": "string" },
-        "reviewedBy": { "type": "string" },
-        "adminNote": { "type": "string" },
-        "executedAt": { "type": "string" }
+        "requestedAt": { "type": "string", "maxLength": 40 },
+        "reviewedAt": { "type": "string", "maxLength": 40 },
+        "reviewedBy": { "type": "string", "maxLength": 120 },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "executedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["id", "customerName", "amount", "requestedBy", "reason", "status", "requestedAt"]
     },
     "TransactionNotification": {
       "title": "TransactionNotification",
-      "description": "Catatan notifikasi real-time untuk setiap perubahan data faktur, konsumen, pengaturan, pencairan cashback, impor, dan pengajuan pembatalan lintas perangkat",
+      "description": "Catatan notifikasi real-time lintas perangkat",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
         "type": {
           "type": "string",
           "enum": [
@@ -160,145 +186,136 @@
             "data_synced"
           ]
         },
-        "title": { "type": "string" },
-        "message": { "type": "string" },
-        "customerName": { "type": "string" },
-        "invoiceNumber": { "type": "string" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "invoiceNumber": { "type": "string", "maxLength": 80 },
         "amount": { "type": "number" },
-        "actor": { "type": "string" },
-        "sourceDeviceId": { "type": "string" },
-        "sourceDeviceLabel": { "type": "string" },
-        "targetTab": { "type": "string" },
-        "createdAt": { "type": "string" }
+        "actor": { "type": "string", "maxLength": 120 },
+        "sourceDeviceId": { "type": "string", "maxLength": 128 },
+        "sourceDeviceLabel": { "type": "string", "maxLength": 120 },
+        "targetTab": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["id", "type", "title", "message", "createdAt"]
     },
-    "ActivationPackage": {
-      "title": "ActivationPackage",
-      "description": "Paket aktivasi dan kode lisensi untuk fitur premium yang diatur oleh Developer",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "code": { "type": "string" },
-        "description": { "type": "string" },
-        "price": { "type": "number" },
-        "durationDays": { "type": ["number", "null"] },
-        "unlockAllPremium": { "type": "boolean" },
-        "featureIds": { "type": "array", "items": { "type": "string" } },
-        "isActive": { "type": "boolean" },
-        "createdAt": { "type": "string" },
-        "updatedAt": { "type": "string" }
-      },
-      "required": ["id", "name", "code", "price", "unlockAllPremium", "featureIds", "isActive", "createdAt"]
-    },
     "DeveloperConfig": {
       "title": "DeveloperConfig",
-      "description": "Konfigurasi kredensial mode developer, status setiap fitur (aktif/nonaktif/premium), serta daftar paket aktivasi",
+      "description": "Konfigurasi kredensial terhash PBKDF2 Mode Developer, status fitur, paket aktivasi, serta status lisensi aktif global",
       "type": "object",
       "properties": {
-        "username": { "type": "string" },
-        "password": { "type": "string" },
-        "developerName": { "type": "string" },
-        "developerTitle": { "type": "string" },
-        "developerWhatsapp": { "type": "string" },
-        "purchaseInstructions": { "type": "string" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "passwordHash": { "type": "string", "maxLength": 128 },
+        "passwordSalt": { "type": "string", "maxLength": 64 },
+        "hasPasswordConfigured": { "type": "boolean" },
+        "developerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "developerTitle": { "type": "string", "maxLength": 120 },
+        "developerWhatsapp": { "type": "string", "maxLength": 40 },
+        "purchaseInstructions": { "type": "string", "maxLength": 1000 },
         "featureStates": { "type": "object" },
-        "packages": { "type": "array", "items": { "$ref": "#/entities/ActivationPackage" } },
-        "updatedAt": { "type": "string" }
+        "packages": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
-      "required": ["username", "password", "developerName", "featureStates", "packages", "updatedAt"]
+      "required": ["username", "developerName", "featureStates", "packages", "updatedAt"]
     },
     "PackagePurchaseRequest": {
       "title": "PackagePurchaseRequest",
-      "description": "Pengajuan pembelian paket aktivasi oleh pengguna yang menunggu ACC Developer sebelum kode akses diterbitkan",
+      "description": "Pengajuan pembelian paket aktivasi oleh pengguna yang menunggu ACC Developer",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "packageId": { "type": "string" },
-        "packageName": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "packageId": { "type": "string", "maxLength": 80 },
+        "packageName": { "type": "string", "maxLength": 120 },
         "packagePrice": { "type": "number" },
         "durationDays": { "type": ["number", "null"] },
         "unlockAllPremium": { "type": "boolean" },
-        "featureIds": { "type": "array", "items": { "type": "string" } },
-        "buyerName": { "type": "string" },
-        "buyerWhatsapp": { "type": "string" },
-        "buyerNote": { "type": "string" },
-        "deviceId": { "type": "string" },
-        "deviceLabel": { "type": "string" },
+        "featureIds": { "type": "array" },
+        "buyerName": { "type": "string", "maxLength": 120 },
+        "buyerWhatsapp": { "type": "string", "maxLength": 40 },
+        "buyerNote": { "type": "string", "maxLength": 500 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "deviceLabel": { "type": "string", "maxLength": 120 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected", "claimed"] },
-        "issuedCode": { "type": "string" },
-        "requestedAt": { "type": "string" },
-        "reviewedAt": { "type": "string" },
-        "reviewedBy": { "type": "string" },
-        "developerNote": { "type": "string" },
-        "claimedAt": { "type": "string" }
+        "issuedCode": { "type": "string", "maxLength": 40 },
+        "requestedAt": { "type": "string", "maxLength": 40 },
+        "reviewedAt": { "type": "string", "maxLength": 40 },
+        "reviewedBy": { "type": "string", "maxLength": 120 },
+        "developerNote": { "type": "string", "maxLength": 500 },
+        "claimedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["id", "packageId", "packageName", "packagePrice", "buyerName", "buyerWhatsapp", "deviceId", "status", "requestedAt"]
     },
     "ActivationCodeRecord": {
       "title": "ActivationCodeRecord",
-      "description": "Kode aktivasi unik 1 kali klaim yang otomatis menyinkronkan lisensi aktif aplikasi ke semua perangkat",
+      "description": "Kode aktivasi unik 1 kali klaim",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "code": { "type": "string" },
-        "packageId": { "type": "string" },
-        "packageName": { "type": "string" },
+        "id": { "type": "string", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 64 },
+        "packageId": { "type": "string", "maxLength": 80 },
+        "packageName": { "type": "string", "maxLength": 120 },
         "packagePrice": { "type": "number" },
         "durationDays": { "type": ["number", "null"] },
         "unlockAllPremium": { "type": "boolean" },
-        "featureIds": { "type": "array", "items": { "type": "string" } },
-        "purchaseRequestId": { "type": "string" },
-        "issuedToName": { "type": "string" },
-        "assignedDeviceId": { "type": "string" },
+        "featureIds": { "type": "array" },
+        "purchaseRequestId": { "type": "string", "maxLength": 128 },
+        "issuedToName": { "type": "string", "maxLength": 120 },
+        "assignedDeviceId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["available", "redeemed", "revoked"] },
-        "redeemedByDeviceId": { "type": "string" },
-        "redeemedDeviceLabel": { "type": "string" },
-        "redeemedAt": { "type": "string" },
+        "redeemedByDeviceId": { "type": "string", "maxLength": 128 },
+        "redeemedDeviceLabel": { "type": "string", "maxLength": 120 },
+        "redeemedAt": { "type": "string", "maxLength": 40 },
         "expiresAt": { "type": ["string", "null"] },
-        "revokedAt": { "type": "string" },
-        "createdAt": { "type": "string" },
-        "createdBy": { "type": "string" }
+        "revokedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "code", "packageId", "packageName", "status", "createdAt"]
     },
     "AppErrorLog": {
       "title": "AppErrorLog",
-      "description": "Log error & bug terstruktur lintas perangkat beserta stack trace, konteks halaman, dan panduan penanggulangan untuk Mode Developer",
+      "description": "Log error & bug tersanitasi untuk Console Developer",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "fingerprint": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "fingerprint": { "type": "string", "maxLength": 128 },
         "severity": { "type": "string", "enum": ["critical", "error", "warning"] },
         "source": { "type": "string", "enum": ["runtime_error", "unhandled_rejection", "react_boundary", "firestore", "console_error", "network", "manual_test"] },
         "status": { "type": "string", "enum": ["open", "investigating", "resolved"] },
-        "errorName": { "type": "string" },
-        "message": { "type": "string" },
-        "stack": { "type": "string" },
-        "componentStack": { "type": "string" },
-        "firestoreOperation": { "type": "string" },
-        "firestorePath": { "type": "string" },
-        "deviceId": { "type": "string" },
-        "deviceLabel": { "type": "string" },
-        "userAgent": { "type": "string" },
-        "viewport": { "type": "string" },
-        "appUrl": { "type": "string" },
-        "activeTab": { "type": "string" },
-        "appRole": { "type": "string" },
+        "errorName": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "stack": { "type": "string", "maxLength": 8000 },
+        "componentStack": { "type": "string", "maxLength": 4000 },
+        "firestoreOperation": { "type": "string", "maxLength": 40 },
+        "firestorePath": { "type": "string", "maxLength": 256 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "deviceLabel": { "type": "string", "maxLength": 120 },
+        "userAgent": { "type": "string", "maxLength": 400 },
+        "viewport": { "type": "string", "maxLength": 40 },
+        "appUrl": { "type": "string", "maxLength": 300 },
+        "activeTab": { "type": "string", "maxLength": 40 },
+        "appRole": { "type": "string", "maxLength": 40 },
         "isOnline": { "type": "boolean" },
         "occurrenceCount": { "type": "number" },
-        "firstOccurredAt": { "type": "string" },
-        "lastOccurredAt": { "type": "string" },
-        "suggestedFix": { "type": "string" },
-        "developerNote": { "type": "string" },
-        "resolvedAt": { "type": "string" },
-        "resolvedBy": { "type": "string" }
+        "firstOccurredAt": { "type": "string", "maxLength": 40 },
+        "lastOccurredAt": { "type": "string", "maxLength": 40 },
+        "suggestedFix": { "type": "string", "maxLength": 1500 },
+        "developerNote": { "type": "string", "maxLength": 1500 },
+        "resolvedAt": { "type": "string", "maxLength": 40 },
+        "resolvedBy": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "fingerprint", "severity", "source", "status", "errorName", "message", "deviceId", "deviceLabel", "occurrenceCount", "firstOccurredAt", "lastOccurredAt", "suggestedFix"]
     }
   },
   "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Identitas Google Sign-In terverifikasi dan peran resmi tiap UID"
+    },
+    "/authorized_staff/{staffEmail}": {
+      "schema": { "$ref": "#/entities/AuthorizedStaff" },
+      "description": "Daftar putih email Google staf, admin, dan developer terotorisasi"
+    },
     "/invoices/{invoiceId}": {
       "schema": { "$ref": "#/entities/Invoice" },
       "description": "Koleksi faktur transaksi konsumen"
@@ -325,7 +342,7 @@
     },
     "/developer/{docId}": {
       "schema": { "$ref": "#/entities/DeveloperConfig" },
-      "description": "Konfigurasi Mode Developer (main_config), paket aktivasi, serta status lisensi aktif global aplikasi (active_license)"
+      "description": "Konfigurasi Mode Developer (config), paket aktivasi, serta status lisensi aktif global aplikasi (active_license)"
     },
     "/package_purchase_requests/{requestId}": {
       "schema": { "$ref": "#/entities/PackagePurchaseRequest" },
@@ -333,7 +350,7 @@
     },
     "/activation_codes/{codeId}": {
       "schema": { "$ref": "#/entities/ActivationCodeRecord" },
-      "description": "Registri kode akses unik 1 kali klaim yang mengaktifkan lisensi aplikasi secara global di semua perangkat"
+      "description": "Registri kode akses unik 1 kali klaim yang mengaktifkan lisensi aplikasi secara global"
     },
     "/error_logs/{logId}": {
       "schema": { "$ref": "#/entities/AppErrorLog" },
@@ -341,4 +358,3 @@
     }
   }
 }
-

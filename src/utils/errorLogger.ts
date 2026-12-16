@@ -47,6 +47,30 @@ function truncate(val: string | undefined | null, maxLen: number): string {
   return `${str.slice(0, maxLen)}\n... [terpotong ${str.length - maxLen} karakter]`;
 }
 
+export function sanitizeAppUrlForLog(rawUrl: string): string {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return rawUrl.split('?')[0].split('#')[0];
+  }
+}
+
+export function redactSensitiveLogText(text: string | undefined | null): string {
+  if (!text) return '';
+  return String(text)
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer <REDACTED>')
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?/g, '<JWT_REDACTED>')
+    .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, '<KEY_REDACTED>')
+    .replace(
+      /(["']?(?:password|adminPin|pin|secret|token|apiKey)["']?\s*[:=]\s*["']?)[^"',\s}]+/gi,
+      '$1<REDACTED>'
+    )
+    .replace(/\b([a-zA-Z0-9._%+-])[a-zA-Z0-9._%+-]*(@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b/g, '$1***$2')
+    .replace(/(?:\+62|0)8[1-9][0-9\-\s]{6,12}/g, '<PHONE_REDACTED>');
+}
+
 function hashString(input: string): string {
   let hash = 2166136261;
   for (let i = 0; i < input.length; i++) {
@@ -101,9 +125,12 @@ function normalizeErrorPayload(
 ): { errorName: string; message: string; stack: string } {
   if (rawError instanceof Error) {
     return {
-      errorName: truncate(fallbackName || rawError.name || 'Error', 120),
-      message: truncate(rawError.message || 'Terjadi kesalahan runtime tanpa pesan detail.', 1500),
-      stack: truncate(rawError.stack || '', 4000),
+      errorName: truncate(redactSensitiveLogText(fallbackName || rawError.name || 'Error'), 120),
+      message: truncate(
+        redactSensitiveLogText(rawError.message || 'Terjadi kesalahan runtime tanpa pesan detail.'),
+        1500
+      ),
+      stack: truncate(redactSensitiveLogText(rawError.stack || ''), 4000),
     };
   }
   if (typeof rawError === 'string') {
@@ -123,21 +150,21 @@ function normalizeErrorPayload(
       }
     }
     return {
-      errorName: truncate(fallbackName || 'RuntimeError', 120),
-      message: truncate(rawError, 1500),
+      errorName: truncate(redactSensitiveLogText(fallbackName || 'RuntimeError'), 120),
+      message: truncate(redactSensitiveLogText(rawError), 1500),
       stack: '',
     };
   }
   try {
     return {
-      errorName: truncate(fallbackName || 'UnknownError', 120),
-      message: truncate(JSON.stringify(rawError, null, 2), 1500),
+      errorName: truncate(redactSensitiveLogText(fallbackName || 'UnknownError'), 120),
+      message: truncate(redactSensitiveLogText(JSON.stringify(rawError, null, 2)), 1500),
       stack: '',
     };
   } catch {
     return {
-      errorName: truncate(fallbackName || 'UnknownError', 120),
-      message: truncate(String(rawError), 1500),
+      errorName: truncate(redactSensitiveLogText(fallbackName || 'UnknownError'), 120),
+      message: truncate(redactSensitiveLogText(String(rawError)), 1500),
       stack: '',
     };
   }
@@ -286,7 +313,8 @@ export function reportCapturedError(params: ReportErrorInput): AppErrorLog | nul
 
     if (!message.trim()) return null;
 
-    const componentStack = truncate(params.componentStack, 3000) || undefined;
+    const componentStack =
+      truncate(redactSensitiveLogText(params.componentStack), 3000) || undefined;
     const locationHint = extractLocationHint(stack, componentStack);
     const { fingerprint, docId } = computeFingerprint(
       params.source,
@@ -318,7 +346,7 @@ export function reportCapturedError(params: ReportErrorInput): AppErrorLog | nul
     const viewport =
       typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : 'unknown';
     const appUrl =
-      typeof window !== 'undefined' ? truncate(window.location.href, 400) : '';
+      typeof window !== 'undefined' ? truncate(sanitizeAppUrlForLog(window.location.href), 400) : '';
     const userAgent =
       typeof navigator !== 'undefined' ? truncate(navigator.userAgent, 300) : 'unknown';
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
@@ -326,15 +354,17 @@ export function reportCapturedError(params: ReportErrorInput): AppErrorLog | nul
     const existingLogs = loadStoredErrorLogs();
     const existing = existingLogs.find((item) => item.id === docId);
 
-    const suggestedFix = generateBugRemediationHint({
-      source: params.source,
-      errorName,
-      message,
-      stack,
-      componentStack,
-      firestoreOperation: params.firestoreOperation,
-      firestorePath,
-    });
+    const suggestedFix = redactSensitiveLogText(
+      generateBugRemediationHint({
+        source: params.source,
+        errorName,
+        message,
+        stack,
+        componentStack,
+        firestoreOperation: params.firestoreOperation,
+        firestorePath,
+      })
+    );
 
     const resolvedStatus: AppErrorStatus =
       params.initialStatus ||

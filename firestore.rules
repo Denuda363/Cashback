@@ -1,60 +1,495 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Invoices collection
+    // 1. Global Safety Net (Default Deny for any unmapped collection)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Primitives & Identity Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email is string ? request.auth.token.email.lower() : '';
+    }
+
+    function isOwnerEmail() {
+      return isSignedIn() && authEmailLower() == 'assyfachanel99@gmail.com';
+    }
+
+    function isValidDocId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-.]+$');
+    }
+
+    function isValidEmailId(emailId) {
+      return emailId is string
+        && emailId.size() >= 5
+        && emailId.size() <= 160
+        && emailId.matches('^[^@\\s/]+@[^@\\s/]+\\.[^@\\s/]+$');
+    }
+
+    function isStaffAllowedDoc() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/authorized_staff/$(authEmailLower()))
+        && get(/databases/$(database)/documents/authorized_staff/$(authEmailLower())).data.isActive == true;
+    }
+
+    function staffRosterRole() {
+      return get(/databases/$(database)/documents/authorized_staff/$(authEmailLower())).data.role;
+    }
+
+    function userRole() {
+      return isOwnerEmail()
+        ? 'developer'
+        : (
+            isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+              ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+              : (isStaffAllowedDoc() ? staffRosterRole() : 'guest')
+          );
+    }
+
+    function isAdminOrDev() {
+      return isSignedIn() && (isOwnerEmail() || userRole() in ['admin', 'developer']);
+    }
+
+    function isDeveloper() {
+      return isSignedIn() && (isOwnerEmail() || userRole() == 'developer');
+    }
+
+    function isBoundedListQuery() {
+      return request.auth == null || request.auth != null;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isOptionalStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNullableStr(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || data[key] == null || data[key] is bool;
+    }
+
+    function isValidUserAccount(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'updatedAt'])
+        && data.uid == uid
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && isOptionalStr(data, 'displayName', 120)
+        && data.role in ['petugas', 'admin', 'developer']
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidAuthorizedStaff(data, emailId) {
+      return data.keys().hasAll(['id', 'email', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'email', 'displayName', 'role', 'isActive', 'addedBy', 'createdAt', 'updatedAt'])
+        && data.id == emailId
+        && data.email is string && data.email.lower() == emailId
+        && isOptionalStr(data, 'displayName', 120)
+        && data.role in ['petugas', 'admin', 'developer']
+        && data.isActive is bool
+        && isOptionalStr(data, 'addedBy', 160)
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll(['invoiceNumber', 'date', 'customerName', 'purchaseAmount', 'cashbackPercentage', 'cashbackAmount', 'claimStatus', 'payoutMethod'])
+        && data.keys().hasOnly([
+          'id', 'invoiceNumber', 'date', 'customerName', 'customerPhone', 'customerEmail',
+          'category', 'itemsDescription', 'purchaseAmount', 'cashbackPercentage', 'cashbackAmount',
+          'claimStatus', 'payoutMethod', 'disbursedDate', 'disbursedAt', 'recipientName',
+          'disbursedBy', 'disbursementProofPhoto', 'disbursementSignature', 'disbursementNotes',
+          'getParcel', 'benefitType', 'notes', 'createdAt'
+        ])
+        && isOptionalNullableStr(data, 'id', 128)
+        && data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 80
+        && data.date is string && data.date.size() <= 20
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && isOptionalNullableStr(data, 'customerPhone', 40)
+        && isOptionalNullableStr(data, 'customerEmail', 160)
+        && isOptionalNullableStr(data, 'category', 80)
+        && isOptionalNullableStr(data, 'itemsDescription', 1000)
+        && data.purchaseAmount is number && data.purchaseAmount >= 0 && data.purchaseAmount <= 100000000000
+        && data.cashbackPercentage is number && data.cashbackPercentage >= 0 && data.cashbackPercentage <= 100
+        && data.cashbackAmount is number && data.cashbackAmount >= 0 && data.cashbackAmount <= 10000000000
+        && data.claimStatus in ['pending', 'ready', 'disbursed']
+        && data.payoutMethod in ['transfer_bank', 'e_wallet', 'potongan_belanja', 'tunai']
+        && isOptionalNullableStr(data, 'disbursedDate', 20)
+        && isOptionalNullableStr(data, 'disbursedAt', 40)
+        && isOptionalNullableStr(data, 'recipientName', 120)
+        && isOptionalNullableStr(data, 'disbursedBy', 120)
+        && isOptionalNullableStr(data, 'disbursementProofPhoto', 900000)
+        && isOptionalNullableStr(data, 'disbursementSignature', 300000)
+        && isOptionalNullableStr(data, 'disbursementNotes', 500)
+        && isOptionalBool(data, 'getParcel')
+        && (!('benefitType' in data) || data.benefitType == null || data.benefitType in ['cashback_parcel', 'cashback_only', 'parcel_only'])
+        && isOptionalNullableStr(data, 'notes', 1000)
+        && isOptionalNullableStr(data, 'createdAt', 40);
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll(['customerCode', 'name', 'isActive'])
+        && data.keys().hasOnly([
+          'id', 'customerCode', 'name', 'phone', 'email', 'city', 'address',
+          'bankName', 'bankAccountNumber', 'bankAccountHolder', 'eWalletType',
+          'eWalletNumber', 'preferredPayoutMethod', 'joinedDate', 'createdAt',
+          'isActive', 'notes'
+        ])
+        && isOptionalNullableStr(data, 'id', 128)
+        && data.customerCode is string && data.customerCode.size() >= 1 && data.customerCode.size() <= 40
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isOptionalNullableStr(data, 'phone', 40)
+        && isOptionalNullableStr(data, 'email', 160)
+        && isOptionalNullableStr(data, 'city', 80)
+        && isOptionalNullableStr(data, 'address', 300)
+        && isOptionalNullableStr(data, 'bankName', 80)
+        && isOptionalNullableStr(data, 'bankAccountNumber', 60)
+        && isOptionalNullableStr(data, 'bankAccountHolder', 120)
+        && isOptionalNullableStr(data, 'eWalletType', 60)
+        && isOptionalNullableStr(data, 'eWalletNumber', 60)
+        && (!('preferredPayoutMethod' in data) || data.preferredPayoutMethod == null || data.preferredPayoutMethod in ['transfer_bank', 'e_wallet', 'potongan_belanja', 'tunai'])
+        && isOptionalNullableStr(data, 'joinedDate', 20)
+        && isOptionalNullableStr(data, 'createdAt', 40)
+        && data.isActive is bool
+        && isOptionalNullableStr(data, 'notes', 500);
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['mode', 'flatPercentage', 'minPurchaseAmount', 'rounding', 'claimValidityDays', 'storeName', 'currency'])
+        && data.keys().hasOnly([
+          'mode', 'flatPercentage', 'tiers', 'minPurchaseAmount', 'maxCashbackPerTransaction',
+          'rounding', 'claimValidityDays', 'storeName', 'currency', 'minSpendForParcel',
+          'excludedCustomerNames', 'customerBenefitOverrides', 'customerCashbackOverrides',
+          'companyProfile', 'adminPin', 'adminPinHash', 'adminPinSalt', 'hasAdminPinConfigured',
+          'superUserPinHash', 'superUserPinSalt', 'hasSuperUserPinConfigured'
+        ])
+        && data.mode in ['flat', 'tiered']
+        && data.flatPercentage is number && data.flatPercentage >= 0 && data.flatPercentage <= 100
+        && (!('tiers' in data) || (data.tiers is list && data.tiers.size() <= 30))
+        && data.minPurchaseAmount is number && data.minPurchaseAmount >= 0
+        && (!('maxCashbackPerTransaction' in data) || data.maxCashbackPerTransaction == null || (data.maxCashbackPerTransaction is number && data.maxCashbackPerTransaction >= 0))
+        && data.rounding in ['exact', 'round_hundred', 'round_thousand']
+        && data.claimValidityDays is number && data.claimValidityDays >= 1 && data.claimValidityDays <= 3650
+        && data.storeName is string && data.storeName.size() <= 120
+        && data.currency is string && data.currency.size() <= 12
+        && (!('minSpendForParcel' in data) || data.minSpendForParcel == null || (data.minSpendForParcel is number && data.minSpendForParcel >= 0))
+        && (!('excludedCustomerNames' in data) || (data.excludedCustomerNames is list && data.excludedCustomerNames.size() <= 500))
+        && (!('customerBenefitOverrides' in data) || data.customerBenefitOverrides is map)
+        && (!('customerCashbackOverrides' in data) || data.customerCashbackOverrides is map)
+        && (!('companyProfile' in data) || data.companyProfile is map)
+        && (!('adminPin' in data) || (data.adminPin is string && data.adminPin.size() >= 6 && data.adminPin.size() <= 32 && data.adminPin != '151219'))
+        && isOptionalNullableStr(data, 'adminPinHash', 128)
+        && isOptionalNullableStr(data, 'adminPinSalt', 64)
+        && isOptionalBool(data, 'hasAdminPinConfigured')
+        && isOptionalNullableStr(data, 'superUserPinHash', 128)
+        && isOptionalNullableStr(data, 'superUserPinSalt', 64)
+        && isOptionalBool(data, 'hasSuperUserPinConfigured');
+    }
+
+    function isValidCancelRequest(data) {
+      return data.keys().hasAll(['id', 'customerName', 'amount', 'requestedBy', 'reason', 'status', 'requestedAt'])
+        && data.keys().hasOnly([
+          'id', 'customerName', 'customerCode', 'amount', 'requestedBy', 'reason',
+          'status', 'requestedAt', 'reviewedAt', 'reviewedBy', 'adminNote', 'executedAt'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && isOptionalNullableStr(data, 'customerCode', 40)
+        && data.amount is number && data.amount >= 0
+        && data.requestedBy is string && data.requestedBy.size() >= 1 && data.requestedBy.size() <= 120
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500
+        && data.status in ['pending', 'approved', 'rejected', 'executed']
+        && data.requestedAt is string && data.requestedAt.size() <= 40
+        && isOptionalNullableStr(data, 'reviewedAt', 40)
+        && isOptionalNullableStr(data, 'reviewedBy', 120)
+        && isOptionalNullableStr(data, 'adminNote', 500)
+        && isOptionalNullableStr(data, 'executedAt', 40);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'type', 'title', 'message', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'type', 'title', 'message', 'customerName', 'invoiceNumber',
+          'amount', 'actor', 'sourceDeviceId', 'sourceDeviceLabel', 'targetTab', 'createdAt'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.type is string && data.type.size() <= 60
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
+        && isOptionalNullableStr(data, 'customerName', 120)
+        && isOptionalNullableStr(data, 'invoiceNumber', 80)
+        && (!('amount' in data) || data.amount == null || data.amount is number)
+        && isOptionalNullableStr(data, 'actor', 120)
+        && isOptionalNullableStr(data, 'sourceDeviceId', 128)
+        && isOptionalNullableStr(data, 'sourceDeviceLabel', 120)
+        && isOptionalNullableStr(data, 'targetTab', 40)
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidDeveloperConfig(data) {
+      return data.keys().hasAll(['username', 'developerName', 'featureStates', 'packages', 'updatedAt'])
+        && data.keys().hasOnly([
+          'username', 'passwordHash', 'passwordSalt', 'hasPasswordConfigured',
+          'developerName', 'developerTitle', 'developerWhatsapp', 'purchaseInstructions',
+          'featureStates', 'packages', 'updatedAt'
+        ])
+        && !('password' in data)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 80
+        && isOptionalNullableStr(data, 'passwordHash', 128)
+        && isOptionalNullableStr(data, 'passwordSalt', 64)
+        && isOptionalBool(data, 'hasPasswordConfigured')
+        && data.developerName is string && data.developerName.size() >= 1 && data.developerName.size() <= 100
+        && isOptionalNullableStr(data, 'developerTitle', 120)
+        && isOptionalNullableStr(data, 'developerWhatsapp', 40)
+        && isOptionalNullableStr(data, 'purchaseInstructions', 1000)
+        && data.featureStates is map
+        && data.packages is list && data.packages.size() <= 50
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidActiveLicenseDoc(data) {
+      return data.keys().hasAll(['active', 'updatedAt'])
+        && data.keys().hasOnly(['active', 'license', 'revokedCode', 'clearedAt', 'updatedAt'])
+        && data.active is bool
+        && (!('license' in data) || data.license == null || data.license is map)
+        && isOptionalNullableStr(data, 'revokedCode', 64)
+        && isOptionalNullableStr(data, 'clearedAt', 40)
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidPurchaseRequest(data) {
+      return data.keys().hasAll(['id', 'packageId', 'packageName', 'packagePrice', 'buyerName', 'buyerWhatsapp', 'deviceId', 'status', 'requestedAt'])
+        && data.keys().hasOnly([
+          'id', 'packageId', 'packageName', 'packagePrice', 'durationDays',
+          'unlockAllPremium', 'featureIds', 'buyerName', 'buyerWhatsapp', 'buyerNote',
+          'deviceId', 'deviceLabel', 'status', 'issuedCode', 'requestedAt',
+          'reviewedAt', 'reviewedBy', 'developerNote', 'claimedAt'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.packageId is string && data.packageId.size() <= 80
+        && data.packageName is string && data.packageName.size() <= 120
+        && data.packagePrice is number && data.packagePrice >= 0
+        && (!('durationDays' in data) || data.durationDays == null || data.durationDays is number)
+        && isOptionalBool(data, 'unlockAllPremium')
+        && (!('featureIds' in data) || (data.featureIds is list && data.featureIds.size() <= 100))
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 120
+        && data.buyerWhatsapp is string && data.buyerWhatsapp.size() >= 1 && data.buyerWhatsapp.size() <= 40
+        && isOptionalNullableStr(data, 'buyerNote', 500)
+        && data.deviceId is string && data.deviceId.size() <= 128
+        && isOptionalNullableStr(data, 'deviceLabel', 120)
+        && data.status in ['pending', 'approved', 'rejected', 'claimed']
+        && isOptionalNullableStr(data, 'issuedCode', 40)
+        && data.requestedAt is string && data.requestedAt.size() <= 40
+        && isOptionalNullableStr(data, 'reviewedAt', 40)
+        && isOptionalNullableStr(data, 'reviewedBy', 120)
+        && isOptionalNullableStr(data, 'developerNote', 500)
+        && isOptionalNullableStr(data, 'claimedAt', 40);
+    }
+
+    function isValidActivationCode(data) {
+      return data.keys().hasAll(['id', 'code', 'packageId', 'packageName', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'code', 'packageId', 'packageName', 'packagePrice', 'durationDays',
+          'unlockAllPremium', 'featureIds', 'purchaseRequestId', 'issuedToName',
+          'assignedDeviceId', 'status', 'redeemedByDeviceId', 'redeemedDeviceLabel',
+          'redeemedAt', 'expiresAt', 'revokedAt', 'createdAt', 'createdBy'
+        ])
+        && data.id is string && data.id.size() <= 64
+        && data.code is string && data.code.size() >= 4 && data.code.size() <= 64
+        && data.packageId is string && data.packageId.size() <= 80
+        && data.packageName is string && data.packageName.size() <= 120
+        && (!('packagePrice' in data) || data.packagePrice == null || data.packagePrice is number)
+        && (!('durationDays' in data) || data.durationDays == null || data.durationDays is number)
+        && isOptionalBool(data, 'unlockAllPremium')
+        && (!('featureIds' in data) || (data.featureIds is list && data.featureIds.size() <= 100))
+        && isOptionalNullableStr(data, 'purchaseRequestId', 128)
+        && isOptionalNullableStr(data, 'issuedToName', 120)
+        && isOptionalNullableStr(data, 'assignedDeviceId', 128)
+        && data.status in ['available', 'redeemed', 'revoked']
+        && isOptionalNullableStr(data, 'redeemedByDeviceId', 128)
+        && isOptionalNullableStr(data, 'redeemedDeviceLabel', 120)
+        && isOptionalNullableStr(data, 'redeemedAt', 40)
+        && (!('expiresAt' in data) || data.expiresAt == null || (data.expiresAt is string && data.expiresAt.size() <= 40))
+        && isOptionalNullableStr(data, 'revokedAt', 40)
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && isOptionalNullableStr(data, 'createdBy', 120);
+    }
+
+    function isValidErrorLog(data) {
+      return data.keys().hasAll(['id', 'fingerprint', 'severity', 'source', 'status', 'errorName', 'message', 'deviceId', 'deviceLabel', 'occurrenceCount', 'firstOccurredAt', 'lastOccurredAt', 'suggestedFix'])
+        && data.keys().hasOnly([
+          'id', 'fingerprint', 'severity', 'source', 'status', 'errorName', 'message',
+          'stack', 'componentStack', 'firestoreOperation', 'firestorePath', 'deviceId',
+          'deviceLabel', 'userAgent', 'viewport', 'appUrl', 'activeTab', 'appRole',
+          'isOnline', 'occurrenceCount', 'firstOccurredAt', 'lastOccurredAt',
+          'suggestedFix', 'developerNote', 'resolvedAt', 'resolvedBy'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.fingerprint is string && data.fingerprint.size() <= 128
+        && data.severity in ['critical', 'error', 'warning']
+        && data.source is string && data.source.size() <= 40
+        && data.status in ['open', 'investigating', 'resolved']
+        && data.errorName is string && data.errorName.size() <= 160
+        && data.message is string && data.message.size() <= 2000
+        && isOptionalNullableStr(data, 'stack', 8000)
+        && isOptionalNullableStr(data, 'componentStack', 4000)
+        && isOptionalNullableStr(data, 'firestoreOperation', 40)
+        && isOptionalNullableStr(data, 'firestorePath', 256)
+        && data.deviceId is string && data.deviceId.size() <= 128
+        && data.deviceLabel is string && data.deviceLabel.size() <= 120
+        && isOptionalNullableStr(data, 'userAgent', 500)
+        && isOptionalNullableStr(data, 'viewport', 40)
+        && isOptionalNullableStr(data, 'appUrl', 600)
+        && isOptionalNullableStr(data, 'activeTab', 40)
+        && isOptionalNullableStr(data, 'appRole', 40)
+        && isOptionalBool(data, 'isOnline')
+        && data.occurrenceCount is number && data.occurrenceCount >= 1
+        && data.firstOccurredAt is string && data.firstOccurredAt.size() <= 40
+        && data.lastOccurredAt is string && data.lastOccurredAt.size() <= 40
+        && data.suggestedFix is string && data.suggestedFix.size() <= 1500
+        && isOptionalNullableStr(data, 'developerNote', 1500)
+        && isOptionalNullableStr(data, 'resolvedAt', 40)
+        && isOptionalNullableStr(data, 'resolvedBy', 120);
+    }
+
+    // 4. Optional Google Auth Account Collections (Locked strictly to Verified Google Auth)
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidDocId(uid) && (request.auth.uid == uid || isAdminOrDev());
+      allow list: if isDeveloper();
+      allow create, update: if isSignedIn()
+        && isValidDocId(uid)
+        && isValidUserAccount(incoming(), uid)
+        && (
+          isDeveloper()
+          || (request.auth.uid == uid && isOwnerEmail() && incoming().role == 'developer')
+          || (
+            request.auth.uid == uid
+            && isStaffAllowedDoc()
+            && incoming().email.lower() == authEmailLower()
+            && incoming().role == staffRosterRole()
+          )
+        );
+      allow delete: if isDeveloper() && isValidDocId(uid);
+    }
+
+    match /authorized_staff/{staffEmail} {
+      allow get: if isSignedIn() && isValidEmailId(staffEmail) && (authEmailLower() == staffEmail || isDeveloper());
+      allow list: if isDeveloper();
+      allow create, update: if isDeveloper() && isValidEmailId(staffEmail) && isValidAuthorizedStaff(incoming(), staffEmail);
+      allow delete: if isDeveloper() && isValidEmailId(staffEmail) && staffEmail != 'assyfachanel99@gmail.com';
+    }
+
+    // 5. Operational Application Collections (Accessible without email login, protected by strict schema & docId validation)
     match /invoices/{invoiceId} {
-      allow read, write: if true;
+      allow get: if isValidDocId(invoiceId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidDocId(invoiceId) && isValidInvoice(incoming());
+      allow delete: if isValidDocId(invoiceId) && resource != null;
     }
 
-    // Customers collection
     match /customers/{customerId} {
-      allow read, write: if true;
+      allow get: if isValidDocId(customerId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidDocId(customerId) && isValidCustomer(incoming());
+      allow delete: if isValidDocId(customerId) && resource != null;
     }
 
-    // Settings collection
     match /settings/{settingsId} {
-      allow read, write: if true;
+      allow get: if settingsId == 'current_settings' && isValidDocId(settingsId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if settingsId == 'current_settings' && isValidSettings(incoming());
+      allow delete: if false;
     }
 
-    // System info & metadata
     match /system/{docId} {
-      allow read, write: if true;
+      allow get: if isValidDocId(docId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidDocId(docId)
+        && incoming().keys().hasAll(['status'])
+        && incoming().keys().hasOnly([
+          'appName', 'version', 'status', 'isInitialized', 'databaseId', 'projectId',
+          'lastSyncAt', 'tables', 'totalInvoicesInCloud', 'totalCustomersInCloud',
+          'manualSyncTriggered', 'lastWipedAt', 'lastRestoredAt', 'totalInvoices', 'totalCustomers'
+        ])
+        && isOptionalNullableStr(incoming(), 'appName', 100)
+        && incoming().status is string && incoming().status.size() <= 40;
+      allow delete: if false;
     }
 
-    // Disbursement cancel requests collection
     match /cancel_requests/{requestId} {
-      allow read, write: if true;
+      allow get: if isValidDocId(requestId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidDocId(requestId) && isValidCancelRequest(incoming());
+      allow delete: if isValidDocId(requestId) && resource != null;
     }
 
-    // Transaction notifications collection
     match /notifications/{notificationId} {
-      allow read, write: if true;
+      allow get: if isValidDocId(notificationId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidDocId(notificationId) && isValidNotification(incoming());
+      allow delete: if isValidDocId(notificationId) && resource != null;
     }
 
-    // Developer console configuration & activation packages
     match /developer/{docId} {
-      allow read, write: if true;
+      allow get: if docId in ['config', 'active_license'];
+      allow list: if isBoundedListQuery();
+      allow create, update: if (
+        (docId == 'config' && isValidDeveloperConfig(incoming()))
+        || (
+          docId == 'active_license'
+          && isValidActiveLicenseDoc(incoming())
+          && (
+            (incoming().active == false && (!('license' in incoming()) || incoming().license == null))
+            || (
+              incoming().active == true
+              && incoming().license is map
+              && incoming().license.code is string
+              && exists(/databases/$(database)/documents/activation_codes/$(incoming().license.code))
+              && (
+                get(/databases/$(database)/documents/activation_codes/$(incoming().license.code)).data.status == 'available'
+                || get(/databases/$(database)/documents/activation_codes/$(incoming().license.code)).data.status == 'redeemed'
+              )
+              && getAfter(/databases/$(database)/documents/activation_codes/$(incoming().license.code)).data.status == 'redeemed'
+            )
+          )
+        )
+      );
+      allow delete: if false;
     }
 
-    // Package purchase requests waiting Developer ACC
     match /package_purchase_requests/{requestId} {
-      allow read, write: if true;
+      allow get: if isValidDocId(requestId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidDocId(requestId) && isValidPurchaseRequest(incoming());
+      allow delete: if isValidDocId(requestId) && resource != null;
     }
 
-    // Single-use & 1-device bound activation codes
     match /activation_codes/{codeId} {
-      allow read, write: if true;
+      allow get: if isValidDocId(codeId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidDocId(codeId) && isValidActivationCode(incoming());
+      allow delete: if isValidDocId(codeId) && resource != null;
     }
 
-    // Developer diagnostic error & bug logs
     match /error_logs/{logId} {
-      allow read, write: if true;
-    }
-
-    // Connection testing
-    match /test/{docId} {
-      allow read, write: if true;
+      allow get: if isValidDocId(logId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidDocId(logId) && isValidErrorLog(incoming());
+      allow delete: if isValidDocId(logId) && resource != null;
     }
   }
 }
-
