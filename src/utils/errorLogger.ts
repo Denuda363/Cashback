@@ -431,6 +431,15 @@ export function installGlobalErrorListeners(): () => void {
     return cleanupGlobalListeners;
   }
 
+  const isViteHmrNoise = (text: string, filename = '', stack = '') => {
+    const combined = `${text} ${filename} ${stack}`;
+    return (
+      combined.includes('/@vite/client') ||
+      (combined.includes('[vite]') && combined.includes("reading 'send'")) ||
+      combined.includes('vite:ws:')
+    );
+  };
+
   const handleWindowError = (event: ErrorEvent) => {
     const target = event.target as HTMLElement | null;
     // Detect resource loading failures (script/img/link) if no Error object exists
@@ -449,6 +458,11 @@ export function installGlobalErrorListeners(): () => void {
       return;
     }
 
+    const errStack = event.error instanceof Error ? event.error.stack || '' : '';
+    if (isViteHmrNoise(event.message || '', event.filename || '', errStack)) {
+      return;
+    }
+
     reportCapturedError({
       source: 'runtime_error',
       severity: 'error',
@@ -461,6 +475,13 @@ export function installGlobalErrorListeners(): () => void {
   };
 
   const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+    const reasonText =
+      event.reason instanceof Error
+        ? `${event.reason.message} ${event.reason.stack || ''}`
+        : String(event.reason ?? '');
+    if (isViteHmrNoise(reasonText)) {
+      return;
+    }
     reportCapturedError({
       source: 'unhandled_rejection',
       severity: 'error',
@@ -472,13 +493,10 @@ export function installGlobalErrorListeners(): () => void {
 
   const originalConsoleError = console.error.bind(console);
   console.error = (...args: unknown[]) => {
-    originalConsoleError(...args);
-
-    if (isCurrentlyCapturing) return;
     const first = args[0];
     const joinedText = args
       .map((arg) => {
-        if (arg instanceof Error) return `${arg.name}: ${arg.message}`;
+        if (arg instanceof Error) return `${arg.name}: ${arg.message} ${arg.stack || ''}`;
         if (typeof arg === 'string') return arg;
         try {
           return JSON.stringify(arg);
@@ -488,6 +506,14 @@ export function installGlobalErrorListeners(): () => void {
       })
       .join(' ')
       .trim();
+
+    if (isViteHmrNoise(joinedText)) {
+      return;
+    }
+
+    originalConsoleError(...args);
+
+    if (isCurrentlyCapturing) return;
 
     // Avoid duplicating Firestore errors already captured by handleFirestoreError
     if (

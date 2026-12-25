@@ -116,80 +116,160 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { FeatureBlockedNotice } from './components/FeatureBlockedNotice';
 import type { CustomerDisbursementData } from './components/DisbursementModal';
 
-const DashboardAnalytics = lazy(() =>
-  import('./components/DashboardAnalytics').then((m) => ({ default: m.DashboardAnalytics }))
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>,
+  moduleKey: string
+) {
+  return lazy(async () => {
+    const storageKey = `cashback_lazy_reload_${moduleKey}`;
+    try {
+      const mod = await factory();
+      try {
+        sessionStorage.removeItem(storageKey);
+      } catch {
+        // ignore
+      }
+      return mod;
+    } catch (firstErr) {
+      await new Promise((resolve) => window.setTimeout(resolve, 250));
+      try {
+        const retryMod = await factory();
+        try {
+          sessionStorage.removeItem(storageKey);
+        } catch {
+          // ignore
+        }
+        return retryMod;
+      } catch (secondErr) {
+        const message = secondErr instanceof Error ? secondErr.message : String(secondErr);
+        const isChunkFetchError =
+          message.includes('Failed to fetch dynamically imported module') ||
+          message.includes('Importing a module script failed') ||
+          message.includes('Loading chunk');
+        if (isChunkFetchError) {
+          try {
+            if (!sessionStorage.getItem(storageKey)) {
+              sessionStorage.setItem(storageKey, '1');
+              window.location.reload();
+              return new Promise<{ default: T }>(() => {});
+            }
+          } catch {
+            // ignore
+          }
+        }
+        throw firstErr;
+      }
+    }
+  });
+}
+
+const DashboardAnalytics = lazyWithRetry(
+  () => import('./components/DashboardAnalytics').then((m) => ({ default: m.DashboardAnalytics })),
+  'DashboardAnalytics'
 );
-const Top10Leaderboard = lazy(() =>
-  import('./components/Top10Leaderboard').then((m) => ({ default: m.Top10Leaderboard }))
+const Top10Leaderboard = lazyWithRetry(
+  () => import('./components/Top10Leaderboard').then((m) => ({ default: m.Top10Leaderboard })),
+  'Top10Leaderboard'
 );
-const InvoiceList = lazy(() =>
-  import('./components/InvoiceList').then((m) => ({ default: m.InvoiceList }))
+const InvoiceList = lazyWithRetry(
+  () => import('./components/InvoiceList').then((m) => ({ default: m.InvoiceList })),
+  'InvoiceList'
 );
-const CustomerSummaryView = lazy(() =>
-  import('./components/CustomerSummaryView').then((m) => ({ default: m.CustomerSummaryView }))
+const CustomerSummaryView = lazyWithRetry(
+  () =>
+    import('./components/CustomerSummaryView').then((m) => ({ default: m.CustomerSummaryView })),
+  'CustomerSummaryView'
 );
-const MasterCustomerList = lazy(() =>
-  import('./components/MasterCustomerList').then((m) => ({ default: m.MasterCustomerList }))
+const MasterCustomerList = lazyWithRetry(
+  () => import('./components/MasterCustomerList').then((m) => ({ default: m.MasterCustomerList })),
+  'MasterCustomerList'
 );
-const CashbackDisbursementRecords = lazy(() =>
-  import('./components/CashbackDisbursementRecords').then((m) => ({
-    default: m.CashbackDisbursementRecords,
-  }))
+const CashbackDisbursementRecords = lazyWithRetry(
+  () =>
+    import('./components/CashbackDisbursementRecords').then((m) => ({
+      default: m.CashbackDisbursementRecords,
+    })),
+  'CashbackDisbursementRecords'
 );
-const SettingsPage = lazy(() =>
-  import('./components/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+const SettingsPage = lazyWithRetry(
+  () => import('./components/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+  'SettingsPage'
 );
-const DeveloperConsolePage = lazy(() =>
-  import('./components/DeveloperConsolePage').then((m) => ({ default: m.DeveloperConsolePage }))
+const DeveloperConsolePage = lazyWithRetry(
+  () =>
+    import('./components/DeveloperConsolePage').then((m) => ({ default: m.DeveloperConsolePage })),
+  'DeveloperConsolePage'
 );
-const CustomerModal = lazy(() =>
-  import('./components/CustomerModal').then((m) => ({ default: m.CustomerModal }))
+const CustomerModal = lazyWithRetry(
+  () => import('./components/CustomerModal').then((m) => ({ default: m.CustomerModal })),
+  'CustomerModal'
 );
-const InvoiceModal = lazy(() =>
-  import('./components/InvoiceModal').then((m) => ({ default: m.InvoiceModal }))
+const InvoiceModal = lazyWithRetry(
+  () => import('./components/InvoiceModal').then((m) => ({ default: m.InvoiceModal })),
+  'InvoiceModal'
 );
-const ReceiptModal = lazy(() =>
-  import('./components/ReceiptModal').then((m) => ({ default: m.ReceiptModal }))
+const ReceiptModal = lazyWithRetry(
+  () => import('./components/ReceiptModal').then((m) => ({ default: m.ReceiptModal })),
+  'ReceiptModal'
 );
-const ExportModal = lazy(() =>
-  import('./components/ExportModal').then((m) => ({ default: m.ExportModal }))
+const ExportModal = lazyWithRetry(
+  () => import('./components/ExportModal').then((m) => ({ default: m.ExportModal })),
+  'ExportModal'
 );
-const ImportExcelModal = lazy(() =>
-  import('./components/ImportExcelModal').then((m) => ({ default: m.ImportExcelModal }))
+const ImportExcelModal = lazyWithRetry(
+  () => import('./components/ImportExcelModal').then((m) => ({ default: m.ImportExcelModal })),
+  'ImportExcelModal'
 );
-const ImportCustomerModal = lazy(() =>
-  import('./components/ImportCustomerModal').then((m) => ({ default: m.ImportCustomerModal }))
+const ImportCustomerModal = lazyWithRetry(
+  () =>
+    import('./components/ImportCustomerModal').then((m) => ({ default: m.ImportCustomerModal })),
+  'ImportCustomerModal'
 );
-const UserGuideModal = lazy(() =>
-  import('./components/UserGuideModal').then((m) => ({ default: m.UserGuideModal }))
+const UserGuideModal = lazyWithRetry(
+  () => import('./components/UserGuideModal').then((m) => ({ default: m.UserGuideModal })),
+  'UserGuideModal'
 );
-const PrintableGuideBookModal = lazy(() =>
-  import('./components/PrintableGuideBookModal').then((m) => ({
-    default: m.PrintableGuideBookModal,
-  }))
+const PrintableGuideBookModal = lazyWithRetry(
+  () =>
+    import('./components/PrintableGuideBookModal').then((m) => ({
+      default: m.PrintableGuideBookModal,
+    })),
+  'PrintableGuideBookModal'
 );
-const AboutModal = lazy(() =>
-  import('./components/AboutModal').then((m) => ({ default: m.AboutModal }))
+const AboutModal = lazyWithRetry(
+  () => import('./components/AboutModal').then((m) => ({ default: m.AboutModal })),
+  'AboutModal'
 );
-const DisbursementModal = lazy(() =>
-  import('./components/DisbursementModal').then((m) => ({ default: m.DisbursementModal }))
+const DisbursementModal = lazyWithRetry(
+  () => import('./components/DisbursementModal').then((m) => ({ default: m.DisbursementModal })),
+  'DisbursementModal'
 );
-const AdminPinModal = lazy(() =>
-  import('./components/AdminPinModal').then((m) => ({ default: m.AdminPinModal }))
+const AdminPinModal = lazyWithRetry(
+  () => import('./components/AdminPinModal').then((m) => ({ default: m.AdminPinModal })),
+  'AdminPinModal'
 );
-const AdminCancelApprovalModal = lazy(() =>
-  import('./components/CancelRequestModal').then((m) => ({ default: m.AdminCancelApprovalModal }))
+const AdminCancelApprovalModal = lazyWithRetry(
+  () =>
+    import('./components/CancelRequestModal').then((m) => ({
+      default: m.AdminCancelApprovalModal,
+    })),
+  'AdminCancelApprovalModal'
 );
-const NotificationCenterModal = lazy(() =>
-  import('./components/NotificationCenterModal').then((m) => ({
-    default: m.NotificationCenterModal,
-  }))
+const NotificationCenterModal = lazyWithRetry(
+  () =>
+    import('./components/NotificationCenterModal').then((m) => ({
+      default: m.NotificationCenterModal,
+    })),
+  'NotificationCenterModal'
 );
-const DeveloperLoginModal = lazy(() =>
-  import('./components/DeveloperLoginModal').then((m) => ({ default: m.DeveloperLoginModal }))
+const DeveloperLoginModal = lazyWithRetry(
+  () =>
+    import('./components/DeveloperLoginModal').then((m) => ({ default: m.DeveloperLoginModal })),
+  'DeveloperLoginModal'
 );
-const PremiumLockModal = lazy(() =>
-  import('./components/PremiumLockModal').then((m) => ({ default: m.PremiumLockModal }))
+const PremiumLockModal = lazyWithRetry(
+  () => import('./components/PremiumLockModal').then((m) => ({ default: m.PremiumLockModal })),
+  'PremiumLockModal'
 );
 
 const TabLoadingFallback: React.FC = () => (
@@ -202,6 +282,7 @@ const TabLoadingFallback: React.FC = () => (
 );
 import { CheckCircle2, FileSpreadsheet, Upload, BookOpen, Info, Lock, Terminal, Crown, ShieldCheck } from 'lucide-react';
 import {
+  isFirestoreQuotaExhausted,
   testFirestoreConnection,
   ensureFirestoreTablesExist,
   forceSyncAllToFirestore,
@@ -250,7 +331,7 @@ import {
   deleteAllInvoicesFromFirestore,
   deleteAllCancelRequestsFromFirestore,
   restoreBackupToFirestore,
-} from './services/firebase';
+} from './services/database';
 
 const TAB_ORDER: ActiveTab[] = [
   'dashboard',
@@ -579,12 +660,13 @@ export default function App() {
     savePendingNotifications(remaining);
   };
 
-  // Firestore Real-time synchronization lifecycle (direct access without mandatory email login)
+  // Cloud real-time synchronization lifecycle (direct access without mandatory email login)
   useEffect(() => {
     let isMounted = true;
     let invoicesSnapReady = false;
     let customersSnapReady = false;
     const canReadDeveloperCollections = isDeveloperLoggedIn || serverAccessRole === 'developer';
+    const cleanups: Array<() => void> = [];
 
     const markReadyIfBothLoaded = () => {
       if (invoicesSnapReady && customersSnapReady) {
@@ -592,7 +674,8 @@ export default function App() {
       }
     };
 
-    const unsubInvoices = subscribeFirestoreInvoices(
+    const attachRealtimeListeners = () => {
+      const unsubInvoices = subscribeFirestoreInvoices(
       (liveInvoices) => {
         if (!isMounted) return;
         const nextInvoices = liveInvoices || [];
@@ -789,16 +872,108 @@ export default function App() {
       }
     );
 
-    const runConnectivityAndSeed = async () => {
+      const unsubErrorLogs = canReadDeveloperCollections
+        ? subscribeFirestoreErrorLogs((liveLogs, meta) => {
+            if (!isMounted) return;
+            const nowIso = new Date().toISOString();
+            const legacySimId = 'err_manual_test_13m8rjw';
+            let needsLegacySimResolve = false;
+
+            const normalizedLive = liveLogs.map((item) => {
+              if (item.id === legacySimId && item.status === 'open') {
+                needsLegacySimResolve = true;
+                return {
+                  ...item,
+                  status: 'resolved' as AppErrorStatus,
+                  developerNote:
+                    item.developerNote ||
+                    'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
+                  resolvedAt: nowIso,
+                  resolvedBy: 'Sistem (Perbaikan Diagnostik)',
+                };
+              }
+              return item;
+            });
+
+            if (needsLegacySimResolve) {
+              void updateErrorLogInFirestore(legacySimId, {
+                status: 'resolved',
+                developerNote:
+                  'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
+                resolvedAt: nowIso,
+                resolvedBy: 'Sistem (Perbaikan Diagnostik)',
+              }).catch(() => {});
+            }
+
+            const liveIds = new Set(normalizedLive.map((l) => l.id));
+            const nowMs = Date.now();
+            const localUnsynced = loadStoredErrorLogs()
+              .filter((localItem) => {
+                if (liveIds.has(localItem.id)) return false;
+                if (meta?.fromCache) return true;
+                const ageMs = nowMs - new Date(localItem.lastOccurredAt).getTime();
+                return !localItem.isOnline || (!Number.isNaN(ageMs) && ageMs >= 0 && ageMs < 10000);
+              })
+              .map((localItem) =>
+                localItem.id === legacySimId && localItem.status === 'open'
+                  ? {
+                      ...localItem,
+                      status: 'resolved' as AppErrorStatus,
+                      developerNote:
+                        localItem.developerNote ||
+                        'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
+                      resolvedAt: nowIso,
+                      resolvedBy: 'Sistem (Perbaikan Diagnostik)',
+                    }
+                  : localItem
+              );
+
+            const merged = [...localUnsynced, ...normalizedLive]
+              .sort((a, b) => (b.lastOccurredAt || '').localeCompare(a.lastOccurredAt || ''));
+            setErrorLogs(merged);
+            saveStoredErrorLogs(merged);
+          })
+        : () => {};
+
+      cleanups.push(
+        unsubInvoices,
+        unsubCustomers,
+        unsubSettings,
+        unsubCancelRequests,
+        unsubNotifications,
+        unsubDeveloperConfig,
+        unsubPurchaseRequests,
+        unsubActiveLicense,
+        unsubActivationCodes,
+        unsubAuthorizedStaff,
+        unsubErrorLogs
+      );
+    };
+
+    const startSyncLifecycle = async () => {
       const connected = await testFirestoreConnection();
       if (!isMounted) return;
       setIsFirebaseConnected(connected);
+
+      if (isFirestoreQuotaExhausted()) {
+        setIsReadyForAutoReconcile(true);
+        setNotifSyncError(
+          'Kuota baca harian gratis Firestore habis (reset pukul 15:00 WIB). Mode cache lokal aktif — atau pindah ke Supabase di Pengaturan.'
+        );
+        showToastRef.current(
+          'Kuota baca harian Firestore habis. Aplikasi berjalan dari cache lokal; Anda dapat beralih ke Supabase di Pengaturan.'
+        );
+        return;
+      }
+
+      attachRealtimeListeners();
+
       if (connected) {
         await flushPendingNotifications();
         try {
           const res = await ensureFirestoreTablesExist(invoices, customers, settings);
           if (isMounted && res.seededTables.length > 0) {
-            showToastRef.current('Firebase Cloud aktif! Data tersinkronisasi otomatis.');
+            showToastRef.current('Cloud aktif! Data tersinkronisasi otomatis.');
           }
         } catch (err) {
           console.warn('Auto table check error:', err);
@@ -808,77 +983,19 @@ export default function App() {
       }
     };
 
-    void runConnectivityAndSeed();
-
-    const unsubErrorLogs = canReadDeveloperCollections
-      ? subscribeFirestoreErrorLogs((liveLogs, meta) => {
-          if (!isMounted) return;
-          const nowIso = new Date().toISOString();
-          const legacySimId = 'err_manual_test_13m8rjw';
-          let needsLegacySimResolve = false;
-
-          const normalizedLive = liveLogs.map((item) => {
-            if (item.id === legacySimId && item.status === 'open') {
-              needsLegacySimResolve = true;
-              return {
-                ...item,
-                status: 'resolved' as AppErrorStatus,
-                developerNote:
-                  item.developerNote ||
-                  'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
-                resolvedAt: nowIso,
-                resolvedBy: 'Sistem (Perbaikan Diagnostik)',
-              };
-            }
-            return item;
-          });
-
-          if (needsLegacySimResolve) {
-            void updateErrorLogInFirestore(legacySimId, {
-              status: 'resolved',
-              developerNote:
-                'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
-              resolvedAt: nowIso,
-              resolvedBy: 'Sistem (Perbaikan Diagnostik)',
-            }).catch(() => {});
-          }
-
-          const liveIds = new Set(normalizedLive.map((l) => l.id));
-          const nowMs = Date.now();
-          const localUnsynced = loadStoredErrorLogs()
-            .filter((localItem) => {
-              if (liveIds.has(localItem.id)) return false;
-              if (meta?.fromCache) return true;
-              const ageMs = nowMs - new Date(localItem.lastOccurredAt).getTime();
-              return !localItem.isOnline || (!Number.isNaN(ageMs) && ageMs >= 0 && ageMs < 10000);
-            })
-            .map((localItem) =>
-              localItem.id === legacySimId && localItem.status === 'open'
-                ? {
-                    ...localItem,
-                    status: 'resolved' as AppErrorStatus,
-                    developerNote:
-                      localItem.developerNote ||
-                      'Log simulasi uji diagnostik terdahulu otomatis ditandai teratasi setelah pembaruan konteks halaman Developer Console & modul uji non-error.',
-                    resolvedAt: nowIso,
-                    resolvedBy: 'Sistem (Perbaikan Diagnostik)',
-                  }
-                : localItem
-            );
-
-          const merged = [...localUnsynced, ...normalizedLive]
-            .sort((a, b) => (b.lastOccurredAt || '').localeCompare(a.lastOccurredAt || ''));
-          setErrorLogs(merged);
-          saveStoredErrorLogs(merged);
-        })
-      : () => {};
+    void startSyncLifecycle();
 
     const handleOnline = () => {
-      setIsFirebaseConnected(true);
-      void flushPendingNotifications();
-      void flushOfflineErrorLogsToCloud();
       void testFirestoreConnection().then((ok) => {
-        if (isMounted) setIsFirebaseConnected(ok);
+        if (!isMounted) return;
+        setIsFirebaseConnected(ok);
+        if (ok) {
+          void flushPendingNotifications();
+          void flushOfflineErrorLogsToCloud();
+          if (cleanups.length === 0) {
+            attachRealtimeListeners();
+          }
+        }
       });
     };
     const handleOffline = () => {
@@ -890,17 +1007,7 @@ export default function App() {
 
     return () => {
       isMounted = false;
-      unsubInvoices();
-      unsubCustomers();
-      unsubSettings();
-      unsubCancelRequests();
-      unsubNotifications();
-      unsubDeveloperConfig();
-      unsubPurchaseRequests();
-      unsubActiveLicense();
-      unsubActivationCodes();
-      unsubAuthorizedStaff();
-      unsubErrorLogs();
+      cleanups.forEach((fn) => fn());
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };

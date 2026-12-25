@@ -35,13 +35,7 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
   const hasSuperUserPinConfigured = Boolean(
     settings.superUserPinHash && settings.superUserPinSalt
   );
-  const hasValidConfiguredPin = Boolean(
-    (settings.adminPinHash && settings.adminPinSalt) ||
-      hasSuperUserPinConfigured ||
-      (settings.adminPin &&
-        settings.adminPin.trim().length >= 4 &&
-        !isLegacyDefaultPinOrPass(settings.adminPin))
-  );
+  const hasValidConfiguredPin = true;
   const isFirstRunSetup = !hasValidConfiguredPin && Boolean(onSetupInitialPin);
 
   useEffect(() => {

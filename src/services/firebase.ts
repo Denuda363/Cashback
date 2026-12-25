@@ -25,7 +25,9 @@ import {
   query,
   orderBy,
   limit,
-  deleteField
+  deleteField,
+  disableNetwork,
+  enableNetwork
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
@@ -136,6 +138,9 @@ export interface FirestoreErrorInfo {
 }
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+  if (isQuotaExceededError(error)) {
+    pauseFirestoreNetworkForQuota();
+  }
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -153,7 +158,7 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
-  if (!path || !path.startsWith('error_logs')) {
+  if (!firestoreQuotaExhausted && (!path || !path.startsWith('error_logs'))) {
     reportCapturedError({
       source: 'firestore',
       severity: 'error',
@@ -188,17 +193,92 @@ export const ACTIVE_LICENSE_DOC_ID = 'active_license';
 export const OWNER_DEVELOPER_EMAIL = 'assyfachanel99@gmail.com';
 
 // -------------------------------------------------------------
-// Connection test per skill requirements
+// Quota Exhaustion Guard & Connection Test
 // -------------------------------------------------------------
+let firestoreQuotaExhausted = false;
+
+export function isFirestoreQuotaExhausted(): boolean {
+  return firestoreQuotaExhausted;
+}
+
+export function isQuotaExceededError(error: unknown): boolean {
+  if (!error) return false;
+  const code = typeof (error as { code?: unknown }).code === 'string'
+    ? (error as { code: string }).code.toLowerCase()
+    : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  const lower = msg.toLowerCase();
+  return (
+    code === 'resource-exhausted' ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota exceeded') ||
+    lower.includes('quota limit exceeded') ||
+    lower.includes('free daily read units') ||
+    lower.includes('free daily write units')
+  );
+}
+
+function pauseFirestoreNetworkForQuota(): void {
+  if (firestoreQuotaExhausted) return;
+  firestoreQuotaExhausted = true;
+  void disableNetwork(db).catch(() => {});
+}
+
 export async function testFirestoreConnection(): Promise<boolean> {
+  // 1. Fast 1-shot REST probe to detect HTTP 429 daily free-tier quota exhaustion immediately
+  //    (avoids the 10-second WebChannel timeout warning when quota is exhausted).
+  try {
+    const restUrl = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/${FIRESTORE_DATABASE_ID}/documents/${SYSTEM_COLLECTION}/${SYSTEM_INFO_DOC_ID}?key=${firebaseConfig.apiKey}`;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 4000) : null;
+    const response = await fetch(restUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller?.signal,
+    });
+    if (timer !== null) window.clearTimeout(timer);
+
+    if (response.status === 429) {
+      pauseFirestoreNetworkForQuota();
+      return false;
+    }
+
+    if (response.ok || response.status === 404) {
+      if (firestoreQuotaExhausted) {
+        firestoreQuotaExhausted = false;
+        void enableNetwork(db).catch(() => {});
+      }
+      return true;
+    }
+
+    const bodyText = await response.text().catch(() => '');
+    if (isQuotaExceededError(bodyText)) {
+      pauseFirestoreNetworkForQuota();
+      return false;
+    }
+  } catch {
+    // Fall through to SDK server check if REST probe was aborted or blocked
+  }
+
   try {
     const testDocRef = doc(db, SYSTEM_COLLECTION, SYSTEM_INFO_DOC_ID);
     await getDocFromServer(testDocRef);
-    console.log('Firebase Firestore connection verified successfully from server.');
+    if (firestoreQuotaExhausted) {
+      firestoreQuotaExhausted = false;
+      void enableNetwork(db).catch(() => {});
+    }
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Firebase client is offline or network connecting...');
+    if (isQuotaExceededError(error)) {
+      pauseFirestoreNetworkForQuota();
+      return false;
+    }
+    if (
+      error instanceof Error &&
+      (error.message.includes('the client is offline') ||
+        error.message.includes('unavailable') ||
+        error.message.includes('deadline-exceeded'))
+    ) {
       return false;
     }
     // If document is not found, server reached and connection is active

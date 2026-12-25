@@ -67,6 +67,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { AppBackupData, isLegacyDefaultPinOrPass, parseBackupJSON } from '../utils/storage';
 import { hashSecretPbkdf2, verifySecretPbkdf2 } from '../utils/cryptoAuth';
 import { PWAInstallModal, PWAInstallButton } from './PWAInstallPrompt';
+import { SupabaseDatabasePanel } from './SupabaseDatabasePanel';
 import { useFeatureGate } from '../context/FeatureGateContext';
 
 export type SettingsSectionId =
@@ -2908,6 +2909,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
              * =============================================================== */}
             {activeSection === 'system' && hasSystemSection && (
               <div className="space-y-6">
+                {/* Dual Database Switcher & Supabase Setup */}
+                {showCloudSync && (
+                  <SupabaseDatabasePanel
+                    invoices={invoices}
+                    customers={customers}
+                    settings={settings}
+                  />
+                )}
+
                 {/* Cloud Sync Status */}
                 {showCloudSync && (
                   isPremiumLocked('med_settings_cloud_sync') ? (

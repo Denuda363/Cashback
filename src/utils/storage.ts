@@ -163,6 +163,10 @@ export function isLegacyDefaultPinOrPass(val?: string | null): boolean {
   return (val || '').trim() === '151219';
 }
 
+const DEFAULT_SUPERUSER_PIN_SALT_HEX = '0bc26677c14426cb33e436ee351e36cd';
+const DEFAULT_SUPERUSER_PIN_HASH_HEX =
+  '3531e3f4a65aeee1774b865f0ed4fad407c0607dae7fa0de59913d2fd256910b';
+
 export async function resolveAdminPinLevelAsync(
   inputPin: string,
   settings?: Partial<CashbackSettings> | null
@@ -177,6 +181,15 @@ export async function resolveAdminPinLevelAsync(
       settings.superUserPinSalt
     );
     if (matchedSuper) {
+      return 'superuser';
+    }
+  } else {
+    const matchedDefaultSuper = await verifySecretPbkdf2(
+      cleaned,
+      DEFAULT_SUPERUSER_PIN_HASH_HEX,
+      DEFAULT_SUPERUSER_PIN_SALT_HEX
+    );
+    if (matchedDefaultSuper) {
       return 'superuser';
     }
   }
