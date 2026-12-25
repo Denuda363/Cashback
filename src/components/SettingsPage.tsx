@@ -131,12 +131,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   } = useFeatureGate();
 
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   const showBook = Boolean(onOpenPrintableBook && isVisible('med_printable_guide_book'));
   const showGuide = Boolean(onOpenGuide && isVisible('med_interactive_guide'));
@@ -218,6 +212,42 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   );
 
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('rules');
+
+  useEffect(() => {
+    if (activeSection !== 'license') return;
+    setNowMs(Date.now());
+    let timer: number | undefined;
+
+    const start = () => {
+      if (timer !== undefined || document.hidden) return;
+      timer = window.setInterval(() => {
+        setNowMs(Date.now());
+      }, 1000);
+    };
+
+    const stop = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        setNowMs(Date.now());
+        start();
+      }
+    };
+
+    start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [activeSection]);
 
   useEffect(() => {
     if (availableSections.length === 0) return;

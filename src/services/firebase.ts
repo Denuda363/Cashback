@@ -10,6 +10,8 @@ import {
 import { 
   initializeFirestore,
   getFirestore, 
+  persistentLocalCache,
+  persistentMultipleTabManager,
   collection, 
   doc, 
   setDoc, 
@@ -52,18 +54,34 @@ export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 // Initialize Firebase App
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
 
-// Initialize Firestore with ignoreUndefinedProperties to prevent invalid data errors
+// Initialize Firestore with multi-tab persistent IndexedDB cache and auto-detected long polling
+// so connections remain reliable across iframes, proxies, and unstable mobile networks
 let dbInstance;
 try {
   dbInstance = initializeFirestore(
     app,
     {
       ignoreUndefinedProperties: true,
+      experimentalAutoDetectLongPolling: true,
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
     },
     firebaseConfig.firestoreDatabaseId
   );
 } catch {
-  dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  try {
+    dbInstance = initializeFirestore(
+      app,
+      {
+        ignoreUndefinedProperties: true,
+        experimentalAutoDetectLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
 }
 export const db = dbInstance;
 
@@ -212,7 +230,22 @@ export async function ensureFirestoreTablesExist(
   let totalCustomers = 0;
 
   try {
-    console.log('Memeriksa status tabel database Firestore Cloud...');
+    // Fast path for multi-user scale: check single metadata doc first (1 read instead of scanning entire collections!)
+    try {
+      const systemRef = doc(db, SYSTEM_COLLECTION, SYSTEM_INFO_DOC_ID);
+      const systemSnap = await getDoc(systemRef);
+      if (systemSnap.exists() && systemSnap.data()?.isInitialized === true) {
+        return {
+          success: true,
+          seededTables: [],
+          existingTables: ['settings', 'customers', 'invoices', 'system', 'developer'],
+          totalInvoicesInCloud: Number(systemSnap.data()?.totalInvoicesInCloud) || 0,
+          totalCustomersInCloud: Number(systemSnap.data()?.totalCustomersInCloud) || 0,
+        };
+      }
+    } catch (e) {
+      console.warn('Fast init check warning:', e);
+    }
 
     // 1. Table: settings (Pengaturan Cashback)
     try {
@@ -222,7 +255,6 @@ export async function ensureFirestoreTablesExist(
         const sanitized = sanitizeForFirestore(defaultSettings);
         await setDoc(settingsRef, sanitized);
         seededTables.push('settings');
-        console.log('✓ Tabel settings berhasil dibuat dan diinisialisasi.');
       } else {
         existingTables.push('settings');
       }
@@ -230,13 +262,11 @@ export async function ensureFirestoreTablesExist(
       console.warn('Check settings table error:', e);
     }
 
-    // 2. Table: customers (Master Data Konsumen)
+    // 2. Table: customers (Master Data Konsumen) — check emptiness with limit(1)
     try {
-      const customersSnap = await getDocs(collection(db, CUSTOMERS_COLLECTION));
+      const customersSnap = await getDocs(query(collection(db, CUSTOMERS_COLLECTION), limit(1)));
       totalCustomers = customersSnap.size;
-      // If Cloud is currently empty, but client has initial local customer data, upload it to Cloud!
-      if (totalCustomers === 0 && initialCustomers.length > 0) {
-        console.log(`[Firestore] Mengunggah ${initialCustomers.length} master konsumen ke Firebase...`);
+      if (customersSnap.empty && initialCustomers.length > 0) {
         await batchUpdateCustomersInFirestore(initialCustomers);
         totalCustomers = initialCustomers.length;
         seededTables.push('customers');
@@ -247,13 +277,11 @@ export async function ensureFirestoreTablesExist(
       console.warn('Check customers table error:', e);
     }
 
-    // 3. Table: invoices (Rekap Faktur Transaksi)
+    // 3. Table: invoices (Rekap Faktur Transaksi) — check emptiness with limit(1)
     try {
-      const invoicesSnap = await getDocs(collection(db, INVOICES_COLLECTION));
+      const invoicesSnap = await getDocs(query(collection(db, INVOICES_COLLECTION), limit(1)));
       totalInvoices = invoicesSnap.size;
-      // If Cloud is currently empty, but client has initial local invoices, upload them to Cloud!
-      if (totalInvoices === 0 && initialInvoices.length > 0) {
-        console.log(`[Firestore] Mengunggah ${initialInvoices.length} faktur ke Firebase...`);
+      if (invoicesSnap.empty && initialInvoices.length > 0) {
         await batchUpdateInvoicesInFirestore(initialInvoices);
         totalInvoices = initialInvoices.length;
         seededTables.push('invoices');
@@ -559,10 +587,14 @@ export function subscribeFirestoreInvoices(
   onData: (invoices: Invoice[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const colRef = collection(db, INVOICES_COLLECTION);
+  const q = query(
+    collection(db, INVOICES_COLLECTION),
+    orderBy('date', 'desc')
+  );
 
   return onSnapshot(
-    colRef,
+    q,
+    { includeMetadataChanges: false },
     (snapshot) => {
       const items: Invoice[] = [];
       snapshot.forEach((d) => {
@@ -633,10 +665,14 @@ export function subscribeFirestoreCustomers(
   onData: (customers: CustomerMaster[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const colRef = collection(db, CUSTOMERS_COLLECTION);
+  const q = query(
+    collection(db, CUSTOMERS_COLLECTION),
+    orderBy('customerCode', 'asc')
+  );
 
   return onSnapshot(
-    colRef,
+    q,
+    { includeMetadataChanges: false },
     (snapshot) => {
       const items: CustomerMaster[] = [];
       snapshot.forEach((d) => {
@@ -747,10 +783,14 @@ export function subscribeFirestoreCancelRequests(
   onData: (requests: DisbursementCancelRequest[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const colRef = collection(db, CANCEL_REQUESTS_COLLECTION);
+  const q = query(
+    collection(db, CANCEL_REQUESTS_COLLECTION),
+    orderBy('requestedAt', 'desc')
+  );
 
   return onSnapshot(
-    colRef,
+    q,
+    { includeMetadataChanges: false },
     (snapshot) => {
       const items: DisbursementCancelRequest[] = [];
       snapshot.forEach((d) => {
@@ -791,10 +831,13 @@ export function subscribeFirestoreNotifications(
   ) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const colRef = collection(db, NOTIFICATIONS_COLLECTION);
+  const q = query(
+    collection(db, NOTIFICATIONS_COLLECTION),
+    orderBy('createdAt', 'desc')
+  );
 
   return onSnapshot(
-    colRef,
+    q,
     { includeMetadataChanges: false },
     (snapshot) => {
       const items: TransactionNotification[] = [];
@@ -805,7 +848,7 @@ export function subscribeFirestoreNotifications(
         } as TransactionNotification);
       });
       items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-      onData(items.slice(0, 200), {
+      onData(items, {
         fromCache: snapshot.metadata.fromCache,
         hasPendingWrites: snapshot.metadata.hasPendingWrites,
       });
@@ -982,9 +1025,13 @@ export function subscribeFirestorePurchaseRequests(
   onData: (requests: PackagePurchaseRequest[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const colRef = collection(db, PURCHASE_REQUESTS_COLLECTION);
+  const q = query(
+    collection(db, PURCHASE_REQUESTS_COLLECTION),
+    orderBy('requestedAt', 'desc')
+  );
   return onSnapshot(
-    colRef,
+    q,
+    { includeMetadataChanges: false },
     (snapshot) => {
       const items: PackagePurchaseRequest[] = [];
       snapshot.forEach((d) => {
@@ -1007,9 +1054,13 @@ export function subscribeFirestoreActivationCodes(
   onData: (codes: ActivationCodeRecord[], meta?: { fromCache: boolean }) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const colRef = collection(db, ACTIVATION_CODES_COLLECTION);
+  const q = query(
+    collection(db, ACTIVATION_CODES_COLLECTION),
+    orderBy('createdAt', 'desc')
+  );
   return onSnapshot(
-    colRef,
+    q,
+    { includeMetadataChanges: false },
     (snapshot) => {
       const items: ActivationCodeRecord[] = [];
       snapshot.forEach((d) => {
@@ -1528,8 +1579,7 @@ export function subscribeFirestoreErrorLogs(
 ): () => void {
   const logsQuery = query(
     collection(db, ERROR_LOGS_COLLECTION),
-    orderBy('lastOccurredAt', 'desc'),
-    limit(150)
+    orderBy('lastOccurredAt', 'desc')
   );
 
   return onSnapshot(

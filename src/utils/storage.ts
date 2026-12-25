@@ -282,7 +282,7 @@ export function loadStoredNotifications(): TransactionNotification[] {
 
 export function saveStoredNotifications(items: TransactionNotification[]): void {
   try {
-    localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(items.slice(0, 200)));
+    localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(items));
   } catch (e) {
     console.warn('Failed to cache notifications in localStorage:', e);
   }
@@ -368,7 +368,7 @@ export function savePendingNotifications(items: TransactionNotification[]): void
     if (!items || items.length === 0) {
       localStorage.removeItem(PENDING_NOTIFICATIONS_KEY);
     } else {
-      localStorage.setItem(PENDING_NOTIFICATIONS_KEY, JSON.stringify(items.slice(0, 100)));
+      localStorage.setItem(PENDING_NOTIFICATIONS_KEY, JSON.stringify(items));
     }
   } catch (e) {
     console.warn('Failed to save pending notifications:', e);

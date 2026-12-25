@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useState, useMemo, useEffect, useRef } from 'react';
 import { 
   loadStoredInvoices, 
   saveStoredInvoices, 
@@ -75,11 +75,11 @@ import {
 } from './utils/errorLogger';
 import {
   getDeviceNotificationPermission,
+  isDisbursementNotification,
   requestDeviceNotificationPermission,
   sendDeviceSystemNotification,
   sendTestDeviceNotification,
 } from './utils/notifications';
-import { exportCashbackToExcel, exportTandaTerimaFormat } from './utils/excelExport';
 import { calculateCashback, formatRupiah, getBenefitLabel } from './utils/cashbackCalculator';
 import {
   ActiveTab,
@@ -110,33 +110,96 @@ import {
 import { FEATURE_BY_ID } from './data/featureRegistry';
 import { FeatureGateProvider } from './context/FeatureGateContext';
 import { SmartNavigation } from './components/SmartNavigation';
-import { DashboardAnalytics } from './components/DashboardAnalytics';
-import { Top10Leaderboard } from './components/Top10Leaderboard';
-import { InvoiceList } from './components/InvoiceList';
-import { CustomerSummaryView } from './components/CustomerSummaryView';
-import { MasterCustomerList } from './components/MasterCustomerList';
-import { CustomerModal } from './components/CustomerModal';
-import { InvoiceModal } from './components/InvoiceModal';
-import { SettingsPage } from './components/SettingsPage';
-import { ReceiptModal } from './components/ReceiptModal';
-import { ExportModal } from './components/ExportModal';
 import { DateRangeFilterBar } from './components/DateRangeFilterBar';
 import { LiveClockBanner } from './components/LiveClockBanner';
-import { ImportExcelModal } from './components/ImportExcelModal';
-import { ImportCustomerModal } from './components/ImportCustomerModal';
-import { UserGuideModal } from './components/UserGuideModal';
-import { PrintableGuideBookModal } from './components/PrintableGuideBookModal';
-import { AboutModal } from './components/AboutModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { DisbursementModal, CustomerDisbursementData } from './components/DisbursementModal';
-import { CashbackDisbursementRecords } from './components/CashbackDisbursementRecords';
-import { AdminPinModal } from './components/AdminPinModal';
-import { AdminCancelApprovalModal } from './components/CancelRequestModal';
-import { NotificationCenterModal } from './components/NotificationCenterModal';
-import { DeveloperLoginModal } from './components/DeveloperLoginModal';
-import { PremiumLockModal } from './components/PremiumLockModal';
 import { FeatureBlockedNotice } from './components/FeatureBlockedNotice';
-import { DeveloperConsolePage } from './components/DeveloperConsolePage';
+import type { CustomerDisbursementData } from './components/DisbursementModal';
+
+const DashboardAnalytics = lazy(() =>
+  import('./components/DashboardAnalytics').then((m) => ({ default: m.DashboardAnalytics }))
+);
+const Top10Leaderboard = lazy(() =>
+  import('./components/Top10Leaderboard').then((m) => ({ default: m.Top10Leaderboard }))
+);
+const InvoiceList = lazy(() =>
+  import('./components/InvoiceList').then((m) => ({ default: m.InvoiceList }))
+);
+const CustomerSummaryView = lazy(() =>
+  import('./components/CustomerSummaryView').then((m) => ({ default: m.CustomerSummaryView }))
+);
+const MasterCustomerList = lazy(() =>
+  import('./components/MasterCustomerList').then((m) => ({ default: m.MasterCustomerList }))
+);
+const CashbackDisbursementRecords = lazy(() =>
+  import('./components/CashbackDisbursementRecords').then((m) => ({
+    default: m.CashbackDisbursementRecords,
+  }))
+);
+const SettingsPage = lazy(() =>
+  import('./components/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const DeveloperConsolePage = lazy(() =>
+  import('./components/DeveloperConsolePage').then((m) => ({ default: m.DeveloperConsolePage }))
+);
+const CustomerModal = lazy(() =>
+  import('./components/CustomerModal').then((m) => ({ default: m.CustomerModal }))
+);
+const InvoiceModal = lazy(() =>
+  import('./components/InvoiceModal').then((m) => ({ default: m.InvoiceModal }))
+);
+const ReceiptModal = lazy(() =>
+  import('./components/ReceiptModal').then((m) => ({ default: m.ReceiptModal }))
+);
+const ExportModal = lazy(() =>
+  import('./components/ExportModal').then((m) => ({ default: m.ExportModal }))
+);
+const ImportExcelModal = lazy(() =>
+  import('./components/ImportExcelModal').then((m) => ({ default: m.ImportExcelModal }))
+);
+const ImportCustomerModal = lazy(() =>
+  import('./components/ImportCustomerModal').then((m) => ({ default: m.ImportCustomerModal }))
+);
+const UserGuideModal = lazy(() =>
+  import('./components/UserGuideModal').then((m) => ({ default: m.UserGuideModal }))
+);
+const PrintableGuideBookModal = lazy(() =>
+  import('./components/PrintableGuideBookModal').then((m) => ({
+    default: m.PrintableGuideBookModal,
+  }))
+);
+const AboutModal = lazy(() =>
+  import('./components/AboutModal').then((m) => ({ default: m.AboutModal }))
+);
+const DisbursementModal = lazy(() =>
+  import('./components/DisbursementModal').then((m) => ({ default: m.DisbursementModal }))
+);
+const AdminPinModal = lazy(() =>
+  import('./components/AdminPinModal').then((m) => ({ default: m.AdminPinModal }))
+);
+const AdminCancelApprovalModal = lazy(() =>
+  import('./components/CancelRequestModal').then((m) => ({ default: m.AdminCancelApprovalModal }))
+);
+const NotificationCenterModal = lazy(() =>
+  import('./components/NotificationCenterModal').then((m) => ({
+    default: m.NotificationCenterModal,
+  }))
+);
+const DeveloperLoginModal = lazy(() =>
+  import('./components/DeveloperLoginModal').then((m) => ({ default: m.DeveloperLoginModal }))
+);
+const PremiumLockModal = lazy(() =>
+  import('./components/PremiumLockModal').then((m) => ({ default: m.PremiumLockModal }))
+);
+
+const TabLoadingFallback: React.FC = () => (
+  <div className="flex items-center justify-center py-16">
+    <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-500">
+      <div className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-emerald-600 animate-spin" />
+      <span>Memuat tampilan...</span>
+    </div>
+  </div>
+);
 import { CheckCircle2, FileSpreadsheet, Upload, BookOpen, Info, Lock, Terminal, Crown, ShieldCheck } from 'lucide-react';
 import {
   testFirestoreConnection,
@@ -222,7 +285,9 @@ export default function App() {
     () => loadStoredAppRole() === 'admin' && loadStoredIsSuperUser()
   );
   const [cancelRequests, setCancelRequests] = useState<DisbursementCancelRequest[]>(() => loadStoredCancelRequests());
-  const [notifications, setNotifications] = useState<TransactionNotification[]>(() => loadStoredNotifications());
+  const [notifications, setNotifications] = useState<TransactionNotification[]>(() =>
+    loadStoredNotifications().filter(isDisbursementNotification)
+  );
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>(() => loadReadNotificationIds());
   const [deviceNotifEnabled, setDeviceNotifEnabled] = useState<boolean>(() => loadDeviceNotifEnabled());
   const [devicePermission, setDevicePermission] = useState<DeviceNotificationPermissionStatus>(() =>
@@ -493,8 +558,14 @@ export default function App() {
   showToastRef.current = showToast;
 
   const flushPendingNotifications = async () => {
-    const queue = pendingNotifsRef.current;
-    if (!queue || queue.length === 0) return;
+    const queue = (pendingNotifsRef.current || []).filter(isDisbursementNotification);
+    if (queue.length === 0) {
+      if (pendingNotifsRef.current.length > 0) {
+        pendingNotifsRef.current = [];
+        savePendingNotifications([]);
+      }
+      return;
+    }
 
     const remaining: TransactionNotification[] = [];
     for (const item of queue) {
@@ -665,11 +736,13 @@ export default function App() {
           }
         }
 
-        const liveIds = new Set(liveNotifs.map((n) => n.id));
-        const stillPending = pendingNotifsRef.current.filter((p) => !liveIds.has(p.id));
-        const mergedNotifs = [...stillPending, ...liveNotifs]
-          .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
-          .slice(0, 200);
+        const disbursementLiveNotifs = liveNotifs.filter(isDisbursementNotification);
+        const liveIds = new Set(disbursementLiveNotifs.map((n) => n.id));
+        const stillPending = pendingNotifsRef.current.filter(
+          (p) => isDisbursementNotification(p) && !liveIds.has(p.id)
+        );
+        const mergedNotifs = [...stillPending, ...disbursementLiveNotifs]
+          .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
         setNotifications(mergedNotifs);
         saveStoredNotifications(mergedNotifs);
@@ -678,7 +751,7 @@ export default function App() {
         const isInitialBatch = !initialNotifsLoadedRef.current;
         const newRemoteNotifs: TransactionNotification[] = [];
 
-        for (const n of liveNotifs) {
+        for (const n of disbursementLiveNotifs) {
           const isFromThisDevice =
             n.sourceDeviceId === currentDeviceId || locallyDispatchedNotifIdsRef.current.has(n.id);
           const alreadySeen = seenNotifIdsRef.current.has(n.id);
@@ -698,7 +771,7 @@ export default function App() {
         if (newRemoteNotifs.length > 0) {
           const newest = newRemoteNotifs[0];
           const sourceTag = newest.sourceDeviceLabel ? ` (${newest.sourceDeviceLabel})` : '';
-          showToastRef.current(`Perubahan baru${sourceTag}: ${newest.title}`);
+          showToastRef.current(`Pencairan cashback${sourceTag}: ${newest.title}`);
 
           if (deviceNotifEnabledRef.current && isDeviceOsNotifAllowedRef.current) {
             for (const remoteItem of newRemoteNotifs.slice(0, 3)) {
@@ -794,8 +867,7 @@ export default function App() {
             );
 
           const merged = [...localUnsynced, ...normalizedLive]
-            .sort((a, b) => (b.lastOccurredAt || '').localeCompare(a.lastOccurredAt || ''))
-            .slice(0, 150);
+            .sort((a, b) => (b.lastOccurredAt || '').localeCompare(a.lastOccurredAt || ''));
           setErrorLogs(merged);
           saveStoredErrorLogs(merged);
         })
@@ -834,35 +906,41 @@ export default function App() {
     };
   }, [currentDeviceId, isDeveloperLoggedIn, serverAccessRole, isOwnerVerified]);
 
-  // Keep Master Konsumen automatically aligned with real invoice data & deduplicated
+  // Keep Master Konsumen aligned with invoices — debounced & Admin-only to avoid multi-user write storms
   useEffect(() => {
+    if (appRole !== 'admin') return;
     if (!isReadyForAutoReconcile || isReconcilingRef.current) return;
     if (invoices.length === 0 && customers.length === 0) return;
 
-    const result = reconcileMasterCustomersWithInvoices(
-      customers,
-      invoices,
-      suppressedCustomerNamesRef.current
-    );
+    const timer = window.setTimeout(() => {
+      if (isReconcilingRef.current) return;
+      const result = reconcileMasterCustomersWithInvoices(
+        customers,
+        invoices,
+        suppressedCustomerNamesRef.current
+      );
 
-    if (!result.hasChanges) return;
+      if (!result.hasChanges) return;
 
-    isReconcilingRef.current = true;
-    setCustomers(result.syncedCustomers);
-    saveStoredCustomers(result.syncedCustomers);
+      isReconcilingRef.current = true;
+      setCustomers(result.syncedCustomers);
+      saveStoredCustomers(result.syncedCustomers);
 
-    const toSave = [...result.newCustomers, ...result.updatedCustomers];
-    Promise.all([
-      toSave.length > 0
-        ? batchUpdateCustomersInFirestore(toSave).catch((err) => console.warn('Auto-reconcile customer save:', err))
-        : Promise.resolve(),
-      ...result.duplicateIdsToDelete.map((id) =>
-        deleteCustomerFromFirestore(id).catch((err) => console.warn('Auto-reconcile duplicate delete:', err))
-      ),
-    ]).finally(() => {
-      isReconcilingRef.current = false;
-    });
-  }, [isReadyForAutoReconcile, invoices, customers]);
+      const toSave = [...result.newCustomers, ...result.updatedCustomers];
+      Promise.all([
+        toSave.length > 0
+          ? batchUpdateCustomersInFirestore(toSave).catch((err) => console.warn('Auto-reconcile customer save:', err))
+          : Promise.resolve(),
+        ...result.duplicateIdsToDelete.map((id) =>
+          deleteCustomerFromFirestore(id).catch((err) => console.warn('Auto-reconcile duplicate delete:', err))
+        ),
+      ]).finally(() => {
+        isReconcilingRef.current = false;
+      });
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [appRole, isReadyForAutoReconcile, invoices, customers]);
 
   // Modals state
   const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState<boolean>(
@@ -1311,6 +1389,8 @@ export default function App() {
     actor?: string;
     targetTab?: ActiveTab;
   }) => {
+    if (!isDisbursementNotification(payload)) return;
+
     const newNotif: TransactionNotification = {
       id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       type: payload.type,
@@ -1333,11 +1413,11 @@ export default function App() {
     pendingNotifsRef.current = [
       newNotif,
       ...pendingNotifsRef.current.filter((item) => item.id !== newNotif.id),
-    ].slice(0, 100);
+    ];
     savePendingNotifications(pendingNotifsRef.current);
 
     setNotifications((prev) => {
-      const next = [newNotif, ...prev.filter((item) => item.id !== newNotif.id)].slice(0, 200);
+      const next = [newNotif, ...prev.filter((item) => item.id !== newNotif.id)];
       saveStoredNotifications(next);
       return next;
     });
@@ -1421,7 +1501,7 @@ export default function App() {
     await deleteAllNotificationsFromFirestore().catch((err) =>
       console.warn('Firestore clear notifications:', err)
     );
-    showToast('Semua riwayat notifikasi transaksi dibersihkan.');
+    showToast('Semua riwayat notifikasi pencairan cashback dibersihkan.');
   };
 
   const handleNavigateFromNotification = (notif: TransactionNotification) => {
@@ -2778,44 +2858,79 @@ export default function App() {
     saveStoredSettings(newSettings);
     saveSettingsToFirestore(newSettings).catch((err) => console.warn('Firestore settings save:', err));
 
-    // Dynamic Recalculation: Jika diatur 2% semua jadi 2%, jika 3% semua jadi 3%, tetap pertahankan pilihan manual paket!
-    const updatedInvoices = invoices.map((inv) => {
-      const resolvedBenefit: CustomerBenefitType =
-        inv.benefitType ||
-        (inv.getParcel === false
-          ? 'cashback_only'
-          : inv.cashbackAmount > 0
-            ? 'cashback_parcel'
-            : 'parcel_only');
-      const calc = calculateCashback(inv.purchaseAmount, newSettings);
-      return {
-        ...inv,
-        benefitType: resolvedBenefit,
-        getParcel: resolvedBenefit !== 'cashback_only',
-        cashbackPercentage: resolvedBenefit === 'parcel_only' ? 0 : calc.effectivePercentage,
-        cashbackAmount: resolvedBenefit === 'parcel_only' ? 0 : calc.cashbackAmount,
-      };
-    });
+    // Check whether any cashback calculation rule actually changed before recalculating invoices
+    const rulesChanged =
+      settings.mode !== newSettings.mode ||
+      settings.flatPercentage !== newSettings.flatPercentage ||
+      settings.minPurchaseAmount !== newSettings.minPurchaseAmount ||
+      settings.maxCashbackPerTransaction !== newSettings.maxCashbackPerTransaction ||
+      settings.rounding !== newSettings.rounding ||
+      JSON.stringify(settings.tiers) !== JSON.stringify(newSettings.tiers);
 
-    setInvoices(updatedInvoices);
-    saveStoredInvoices(updatedInvoices);
-    batchUpdateInvoicesInFirestore(updatedInvoices).catch((err) => console.warn('Firestore batch recalc:', err));
+    const changedInvoices: Invoice[] = [];
+    if (rulesChanged && invoices.length > 0) {
+      const updatedInvoices = invoices.map((inv) => {
+        const resolvedBenefit: CustomerBenefitType =
+          inv.benefitType ||
+          (inv.getParcel === false
+            ? 'cashback_only'
+            : inv.cashbackAmount > 0
+              ? 'cashback_parcel'
+              : 'parcel_only');
+        const calc = calculateCashback(inv.purchaseAmount, newSettings);
+        const nextGetParcel = resolvedBenefit !== 'cashback_only';
+        const nextPct = resolvedBenefit === 'parcel_only' ? 0 : calc.effectivePercentage;
+        const nextAmt = resolvedBenefit === 'parcel_only' ? 0 : calc.cashbackAmount;
+
+        if (
+          inv.benefitType === resolvedBenefit &&
+          inv.getParcel === nextGetParcel &&
+          inv.cashbackPercentage === nextPct &&
+          inv.cashbackAmount === nextAmt
+        ) {
+          return inv;
+        }
+
+        const updatedInv: Invoice = {
+          ...inv,
+          benefitType: resolvedBenefit,
+          getParcel: nextGetParcel,
+          cashbackPercentage: nextPct,
+          cashbackAmount: nextAmt,
+        };
+        changedInvoices.push(updatedInv);
+        return updatedInv;
+      });
+
+      if (changedInvoices.length > 0) {
+        setInvoices(updatedInvoices);
+        saveStoredInvoices(updatedInvoices);
+        batchUpdateInvoicesInFirestore(changedInvoices).catch((err) =>
+          console.warn('Firestore batch recalc:', err)
+        );
+      }
+    }
 
     pushTransactionNotification({
       type: 'settings_updated',
-      title: `Pengaturan Cashback & Profil Diperbarui`,
-      message:
-        newSettings.mode === 'tiered'
-          ? `Skema cashback diubah ke Mode Bertingkat (Tiered) dan diterapkan ke ${updatedInvoices.length} faktur.`
-          : `Aturan cashback diperbarui (${newSettings.flatPercentage}% Flat, Min Rp${newSettings.minPurchaseAmount.toLocaleString('id-ID')}) dan disinkronkan ke ${updatedInvoices.length} faktur.`,
+      title: rulesChanged ? 'Pengaturan Cashback & Profil Diperbarui' : 'Pengaturan Aplikasi Diperbarui',
+      message: rulesChanged
+        ? newSettings.mode === 'tiered'
+          ? `Skema cashback diubah ke Mode Bertingkat (Tiered) dan disinkronkan ke ${changedInvoices.length} faktur yang berubah.`
+          : `Aturan cashback diperbarui (${newSettings.flatPercentage}% Flat, Min Rp${newSettings.minPurchaseAmount.toLocaleString('id-ID')}) dan disinkronkan ke ${changedInvoices.length} faktur.`
+        : 'Profil, keamanan PIN, atau identitas toko berhasil disimpan ke Cloud.',
       actor: effectiveIsSuperUser ? 'Super User' : 'Admin',
       targetTab: 'dashboard',
     });
 
     showToast(
-      newSettings.mode === 'tiered'
-        ? `Pengaturan disimpan ke cloud! Mode Cashback Bertingkat (Tiered) aktif. Semua ${updatedInvoices.length} faktur otomatis sinkron!`
-        : `Pengaturan disimpan ke cloud! Persentase cashback diatur ke ${newSettings.flatPercentage}%. Semua ${updatedInvoices.length} faktur otomatis sinkron!`
+      rulesChanged
+        ? changedInvoices.length > 0
+          ? newSettings.mode === 'tiered'
+            ? `Pengaturan disimpan! Mode Tiered aktif (${changedInvoices.length} faktur diperbarui).`
+            : `Pengaturan disimpan! Cashback ${newSettings.flatPercentage}% diterapkan ke ${changedInvoices.length} faktur.`
+          : 'Pengaturan cashback berhasil disimpan ke Cloud!'
+        : 'Pengaturan profil & keamanan berhasil disimpan ke Cloud!'
     );
   };
 
@@ -2976,34 +3091,36 @@ export default function App() {
         onOpenPremiumModal={openPremiumModal}
         onShowDisabledNotice={(featureName) => showToast(`${featureName} sedang dinonaktifkan oleh Developer.`)}
       >
-        <DeveloperConsolePage
-          developerConfig={developerConfig}
-          settings={settings}
-          invoices={invoices}
-          customers={customers}
-          purchaseRequests={purchaseRequests}
-          activationCodes={activationCodes}
-          errorLogs={errorLogs}
-          authorizedStaffList={authorizedStaffList}
-          currentAuthEmail={authUser?.email || null}
-          isOwnerVerified={isOwnerVerified}
-          isSavingCloud={isSavingDevConfig}
-          developerBypassLocks={developerBypassLocks}
-          onToggleBypassLocks={setDeveloperBypassLocks}
-          onUpdateConfig={handleUpdateDeveloperConfig}
-          onSaveAuthorizedStaff={handleSaveAuthorizedStaff}
-          onDeleteAuthorizedStaff={handleDeleteAuthorizedStaff}
-          onApprovePurchaseRequest={handleApprovePurchaseRequest}
-          onRejectPurchaseRequest={handleRejectPurchaseRequest}
-          onIssueSingleUseCode={handleIssueSingleUseCode}
-          onRevokeActivationCode={handleRevokeActivationCode}
-          onUpdateErrorLog={handleUpdateErrorLog}
-          onDeleteErrorLog={handleDeleteErrorLog}
-          onClearErrorLogs={handleClearErrorLogs}
-          onTriggerTestErrorLog={handleTriggerTestErrorLog}
-          onReturnToApp={() => setIsDeveloperConsoleOpen(false)}
-          onLogoutDeveloper={handleDeveloperLogout}
-        />
+        <Suspense fallback={<TabLoadingFallback />}>
+          <DeveloperConsolePage
+            developerConfig={developerConfig}
+            settings={settings}
+            invoices={invoices}
+            customers={customers}
+            purchaseRequests={purchaseRequests}
+            activationCodes={activationCodes}
+            errorLogs={errorLogs}
+            authorizedStaffList={authorizedStaffList}
+            currentAuthEmail={authUser?.email || null}
+            isOwnerVerified={isOwnerVerified}
+            isSavingCloud={isSavingDevConfig}
+            developerBypassLocks={developerBypassLocks}
+            onToggleBypassLocks={setDeveloperBypassLocks}
+            onUpdateConfig={handleUpdateDeveloperConfig}
+            onSaveAuthorizedStaff={handleSaveAuthorizedStaff}
+            onDeleteAuthorizedStaff={handleDeleteAuthorizedStaff}
+            onApprovePurchaseRequest={handleApprovePurchaseRequest}
+            onRejectPurchaseRequest={handleRejectPurchaseRequest}
+            onIssueSingleUseCode={handleIssueSingleUseCode}
+            onRevokeActivationCode={handleRevokeActivationCode}
+            onUpdateErrorLog={handleUpdateErrorLog}
+            onDeleteErrorLog={handleDeleteErrorLog}
+            onClearErrorLogs={handleClearErrorLogs}
+            onTriggerTestErrorLog={handleTriggerTestErrorLog}
+            onReturnToApp={() => setIsDeveloperConsoleOpen(false)}
+            onLogoutDeveloper={handleDeveloperLogout}
+          />
+        </Suspense>
 
         {toastMessage && (
           <div className="fixed bottom-4 right-4 z-[90] p-3 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs font-medium flex items-center gap-2 shadow-xl animate-in fade-in">
@@ -3012,19 +3129,23 @@ export default function App() {
           </div>
         )}
 
-        <PremiumLockModal
-          isOpen={premiumModalState.isOpen}
-          onClose={() => setPremiumModalState({ isOpen: false, featureId: null })}
-          lockedFeatureId={premiumModalState.featureId}
-          developerConfig={developerConfig}
-          activeLicense={validActiveLicense}
-          currentDeviceId={currentDeviceId}
-          currentDeviceLabel={currentDeviceLabel}
-          purchaseRequests={purchaseRequests}
-          onSubmitPurchaseRequest={handleSubmitPurchaseRequest}
-          onRedeemCode={handleRedeemCode}
-          onDeactivateLicense={handleDeactivateLicense}
-        />
+        {premiumModalState.isOpen && (
+          <Suspense fallback={null}>
+            <PremiumLockModal
+              isOpen={premiumModalState.isOpen}
+              onClose={() => setPremiumModalState({ isOpen: false, featureId: null })}
+              lockedFeatureId={premiumModalState.featureId}
+              developerConfig={developerConfig}
+              activeLicense={validActiveLicense}
+              currentDeviceId={currentDeviceId}
+              currentDeviceLabel={currentDeviceLabel}
+              purchaseRequests={purchaseRequests}
+              onSubmitPurchaseRequest={handleSubmitPurchaseRequest}
+              onRedeemCode={handleRedeemCode}
+              onDeactivateLicense={handleDeactivateLicense}
+            />
+          </Suspense>
+        )}
       </FeatureGateProvider>
     );
   }
@@ -3044,28 +3165,30 @@ export default function App() {
         onOpenPremiumModal={openPremiumModal}
         onShowDisabledNotice={(featureName) => showToast(`${featureName} sedang dinonaktifkan oleh Developer.`)}
       >
-        <SettingsPage
-          onClose={() => setIsSettingsPageOpen(false)}
-          settings={settings}
-          onSaveSettings={handleSaveSettings}
-          onForceSyncCloud={handleForceSyncCloud}
-          isSyncingWithCloud={isSyncingWithCloud}
-          navPosition={navPosition}
-          onChangeNavPosition={handleChangeNavPosition}
-          appTheme={appTheme}
-          onChangeAppTheme={handleChangeAppTheme}
-          clockStyle={clockStyle}
-          onChangeClockStyle={handleChangeClockStyle}
-          invoices={invoices}
-          customers={customers}
-          onBackupData={handleBackupData}
-          onRestoreBackup={handleRestoreBackup}
-          onWipeAllDataPermanent={handleWipeAllDataPermanent}
-          onOpenGuide={() => guardFeature('med_interactive_guide', () => setIsGuideModalOpen(true))}
-          onOpenPrintableBook={() =>
-            guardFeature('med_printable_guide_book', () => setIsPrintableBookOpen(true))
-          }
-        />
+        <Suspense fallback={<TabLoadingFallback />}>
+          <SettingsPage
+            onClose={() => setIsSettingsPageOpen(false)}
+            settings={settings}
+            onSaveSettings={handleSaveSettings}
+            onForceSyncCloud={handleForceSyncCloud}
+            isSyncingWithCloud={isSyncingWithCloud}
+            navPosition={navPosition}
+            onChangeNavPosition={handleChangeNavPosition}
+            appTheme={appTheme}
+            onChangeAppTheme={handleChangeAppTheme}
+            clockStyle={clockStyle}
+            onChangeClockStyle={handleChangeClockStyle}
+            invoices={invoices}
+            customers={customers}
+            onBackupData={handleBackupData}
+            onRestoreBackup={handleRestoreBackup}
+            onWipeAllDataPermanent={handleWipeAllDataPermanent}
+            onOpenGuide={() => guardFeature('med_interactive_guide', () => setIsGuideModalOpen(true))}
+            onOpenPrintableBook={() =>
+              guardFeature('med_printable_guide_book', () => setIsPrintableBookOpen(true))
+            }
+          />
+        </Suspense>
 
         {toastMessage && (
           <div className="fixed bottom-4 right-4 z-[90] p-3 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs font-medium flex items-center gap-2 shadow-xl animate-in fade-in print:hidden">
@@ -3074,40 +3197,52 @@ export default function App() {
           </div>
         )}
 
-        <UserGuideModal
-          isOpen={isGuideModalOpen}
-          onClose={() => setIsGuideModalOpen(false)}
-          appRole={appRole}
-          onOpenPrintableBook={() =>
-            guardFeature('med_printable_guide_book', () => {
-              setIsGuideModalOpen(false);
-              setIsPrintableBookOpen(true);
-            })
-          }
-          onOpenSettings={() => setIsGuideModalOpen(false)}
-        />
+        {isGuideModalOpen && (
+          <Suspense fallback={null}>
+            <UserGuideModal
+              isOpen={isGuideModalOpen}
+              onClose={() => setIsGuideModalOpen(false)}
+              appRole={appRole}
+              onOpenPrintableBook={() =>
+                guardFeature('med_printable_guide_book', () => {
+                  setIsGuideModalOpen(false);
+                  setIsPrintableBookOpen(true);
+                })
+              }
+              onOpenSettings={() => setIsGuideModalOpen(false)}
+            />
+          </Suspense>
+        )}
 
-        <PrintableGuideBookModal
-          isOpen={isPrintableBookOpen}
-          onClose={() => setIsPrintableBookOpen(false)}
-          storeName={settings.companyProfile?.companyName || settings.storeName}
-          companyProfile={settings.companyProfile}
-          settings={settings}
-        />
+        {isPrintableBookOpen && (
+          <Suspense fallback={null}>
+            <PrintableGuideBookModal
+              isOpen={isPrintableBookOpen}
+              onClose={() => setIsPrintableBookOpen(false)}
+              storeName={settings.companyProfile?.companyName || settings.storeName}
+              companyProfile={settings.companyProfile}
+              settings={settings}
+            />
+          </Suspense>
+        )}
 
-        <PremiumLockModal
-          isOpen={premiumModalState.isOpen}
-          onClose={() => setPremiumModalState({ isOpen: false, featureId: null })}
-          lockedFeatureId={premiumModalState.featureId}
-          developerConfig={developerConfig}
-          activeLicense={validActiveLicense}
-          currentDeviceId={currentDeviceId}
-          currentDeviceLabel={currentDeviceLabel}
-          purchaseRequests={purchaseRequests}
-          onSubmitPurchaseRequest={handleSubmitPurchaseRequest}
-          onRedeemCode={handleRedeemCode}
-          onDeactivateLicense={handleDeactivateLicense}
-        />
+        {premiumModalState.isOpen && (
+          <Suspense fallback={null}>
+            <PremiumLockModal
+              isOpen={premiumModalState.isOpen}
+              onClose={() => setPremiumModalState({ isOpen: false, featureId: null })}
+              lockedFeatureId={premiumModalState.featureId}
+              developerConfig={developerConfig}
+              activeLicense={validActiveLicense}
+              currentDeviceId={currentDeviceId}
+              currentDeviceLabel={currentDeviceLabel}
+              purchaseRequests={purchaseRequests}
+              onSubmitPurchaseRequest={handleSubmitPurchaseRequest}
+              onRedeemCode={handleRedeemCode}
+              onDeactivateLicense={handleDeactivateLicense}
+            />
+          </Suspense>
+        )}
 
         <OfflineIndicator />
       </FeatureGateProvider>
@@ -3320,7 +3455,7 @@ export default function App() {
             }
           />
         ) : (
-          <>
+          <Suspense fallback={<TabLoadingFallback />}>
         {/* Tab 1: Dashboard Analytics (Admin Full / Petugas Read-Only) */}
         {effectiveActiveTab === 'dashboard' && (
           <DashboardAnalytics
@@ -3586,7 +3721,7 @@ export default function App() {
             }
           />
         )}
-          </>
+          </Suspense>
         )}
 
           </div>
@@ -3723,204 +3858,234 @@ export default function App() {
       </footer>
     </SmartNavigation>
 
-      {/* Admin-Only Modals */}
+      {/* Admin-Only Modals (mounted on demand for zero idle overhead) */}
       {appRole === 'admin' && (
-        <>
-          <InvoiceModal
-            isOpen={isInvoiceModalOpen}
-            onClose={() => {
-              setIsInvoiceModalOpen(false);
-              setEditingInvoice(null);
-            }}
-            onSave={handleSaveInvoice}
-            onSaveBatch={handleSaveInvoicesBatch}
-            editingInvoice={editingInvoice}
-            settings={settings}
-            existingInvoices={invoices}
-            masterCustomers={customers}
-            onQuickAddMasterCustomer={handleQuickAddMasterCustomer}
-          />
+        <Suspense fallback={null}>
+          {isInvoiceModalOpen && (
+            <InvoiceModal
+              isOpen={isInvoiceModalOpen}
+              onClose={() => {
+                setIsInvoiceModalOpen(false);
+                setEditingInvoice(null);
+              }}
+              onSave={handleSaveInvoice}
+              onSaveBatch={handleSaveInvoicesBatch}
+              editingInvoice={editingInvoice}
+              settings={settings}
+              existingInvoices={invoices}
+              masterCustomers={customers}
+              onQuickAddMasterCustomer={handleQuickAddMasterCustomer}
+            />
+          )}
 
-          <ImportExcelModal
-            isOpen={isImportModalOpen}
-            onClose={() => setIsImportModalOpen(false)}
-            settings={settings}
-            masterCustomers={customers}
-            onImportSuccess={handleImportSuccess}
-          />
+          {isImportModalOpen && (
+            <ImportExcelModal
+              isOpen={isImportModalOpen}
+              onClose={() => setIsImportModalOpen(false)}
+              settings={settings}
+              masterCustomers={customers}
+              onImportSuccess={handleImportSuccess}
+            />
+          )}
 
-          <ImportCustomerModal
-            isOpen={isImportCustomerModalOpen}
-            onClose={() => setIsImportCustomerModalOpen(false)}
-            existingCustomers={customers}
-            onImportSuccess={handleImportCustomersSuccess}
-          />
+          {isImportCustomerModalOpen && (
+            <ImportCustomerModal
+              isOpen={isImportCustomerModalOpen}
+              onClose={() => setIsImportCustomerModalOpen(false)}
+              existingCustomers={customers}
+              onImportSuccess={handleImportCustomersSuccess}
+            />
+          )}
 
-          <CustomerModal
-            isOpen={isCustomerModalOpen}
-            onClose={() => {
-              setIsCustomerModalOpen(false);
-              setEditingCustomer(null);
-            }}
-            onSave={handleSaveCustomer}
-            editingCustomer={editingCustomer}
-            existingCustomers={customers}
-          />
+          {isCustomerModalOpen && (
+            <CustomerModal
+              isOpen={isCustomerModalOpen}
+              onClose={() => {
+                setIsCustomerModalOpen(false);
+                setEditingCustomer(null);
+              }}
+              onSave={handleSaveCustomer}
+              editingCustomer={editingCustomer}
+              existingCustomers={customers}
+            />
+          )}
 
-          <ExportModal
-            isOpen={isExportModalOpen}
-            onClose={() => setIsExportModalOpen(false)}
-            invoices={dateFilteredInvoices}
-            customerSummaries={customerSummaries}
-            settings={settings}
-            masterCustomers={customers}
-            onSaveSettings={handleSaveSettings}
-            onSuccessToast={showToast}
-          />
+          {isExportModalOpen && (
+            <ExportModal
+              isOpen={isExportModalOpen}
+              onClose={() => setIsExportModalOpen(false)}
+              invoices={dateFilteredInvoices}
+              customerSummaries={customerSummaries}
+              settings={settings}
+              masterCustomers={customers}
+              onSaveSettings={handleSaveSettings}
+              onSuccessToast={showToast}
+            />
+          )}
 
-          <AdminCancelApprovalModal
-            isOpen={isCancelApprovalsModalOpen}
-            onClose={() => setIsCancelApprovalsModalOpen(false)}
-            cancelRequests={cancelRequests}
-            onApproveRequest={handleApproveCancelRequest}
-            onRejectRequest={handleRejectCancelRequest}
-          />
-        </>
+          {isCancelApprovalsModalOpen && (
+            <AdminCancelApprovalModal
+              isOpen={isCancelApprovalsModalOpen}
+              onClose={() => setIsCancelApprovalsModalOpen(false)}
+              cancelRequests={cancelRequests}
+              onApproveRequest={handleApproveCancelRequest}
+              onRejectRequest={handleRejectCancelRequest}
+            />
+          )}
+        </Suspense>
       )}
 
-      {/* Admin PIN Unlock Modal */}
-      <AdminPinModal
-        isOpen={isAdminPinModalOpen}
-        onClose={() => setIsAdminPinModalOpen(false)}
-        settings={settings}
-        onSetupInitialPin={canUseAdminMode ? handleSetupInitialAdminPin : undefined}
-        onSuccessUnlock={handleUnlockAdmin}
-      />
+      <Suspense fallback={null}>
+        {/* Admin PIN Unlock Modal */}
+        {isAdminPinModalOpen && (
+          <AdminPinModal
+            isOpen={isAdminPinModalOpen}
+            onClose={() => setIsAdminPinModalOpen(false)}
+            settings={settings}
+            onSetupInitialPin={canUseAdminMode ? handleSetupInitialAdminPin : undefined}
+            onSuccessUnlock={handleUnlockAdmin}
+          />
+        )}
 
-      {/* Comprehensive Step-by-Step User Guide Modal */}
-      <UserGuideModal
-        isOpen={isGuideModalOpen}
-        onClose={() => setIsGuideModalOpen(false)}
-        appRole={appRole}
-        onOpenPrintableBook={() =>
-          guardFeature('med_printable_guide_book', () => {
-            setIsGuideModalOpen(false);
-            setIsPrintableBookOpen(true);
-          })
-        }
-        onOpenSettings={() => {
-          if (appRole === 'admin') {
-            guardFeature('tab_settings', () => {
-              setIsGuideModalOpen(false);
-              setIsSettingsPageOpen(true);
-            });
-          } else {
-            guardFeature('med_admin_role', () => setIsAdminPinModalOpen(true));
-          }
-        }}
-      />
+        {/* Comprehensive Step-by-Step User Guide Modal */}
+        {isGuideModalOpen && (
+          <UserGuideModal
+            isOpen={isGuideModalOpen}
+            onClose={() => setIsGuideModalOpen(false)}
+            appRole={appRole}
+            onOpenPrintableBook={() =>
+              guardFeature('med_printable_guide_book', () => {
+                setIsGuideModalOpen(false);
+                setIsPrintableBookOpen(true);
+              })
+            }
+            onOpenSettings={() => {
+              if (appRole === 'admin') {
+                guardFeature('tab_settings', () => {
+                  setIsGuideModalOpen(false);
+                  setIsSettingsPageOpen(true);
+                });
+              } else {
+                guardFeature('med_admin_role', () => setIsAdminPinModalOpen(true));
+              }
+            }}
+          />
+        )}
 
-      {/* Printable / Book-Bindable A4 User Guide Book Modal */}
-      <PrintableGuideBookModal
-        isOpen={isPrintableBookOpen}
-        onClose={() => setIsPrintableBookOpen(false)}
-        storeName={settings.companyProfile?.companyName || settings.storeName}
-        companyProfile={settings.companyProfile}
-        settings={settings}
-      />
+        {/* Printable / Book-Bindable A4 User Guide Book Modal */}
+        {isPrintableBookOpen && (
+          <PrintableGuideBookModal
+            isOpen={isPrintableBookOpen}
+            onClose={() => setIsPrintableBookOpen(false)}
+            storeName={settings.companyProfile?.companyName || settings.storeName}
+            companyProfile={settings.companyProfile}
+            settings={settings}
+          />
+        )}
 
-      {/* About Application & Copyright Modal */}
-      <AboutModal
-        isOpen={isAboutModalOpen}
-        onClose={() => setIsAboutModalOpen(false)}
-        storeName={settings.storeName}
-        onOpenDeveloperLogin={() => {
-          setIsAboutModalOpen(false);
-          if (isDeveloperLoggedIn) {
-            setIsDeveloperConsoleOpen(true);
-          } else {
-            setIsDeveloperLoginOpen(true);
-          }
-        }}
-      />
+        {/* About Application & Copyright Modal */}
+        {isAboutModalOpen && (
+          <AboutModal
+            isOpen={isAboutModalOpen}
+            onClose={() => setIsAboutModalOpen(false)}
+            storeName={settings.storeName}
+            onOpenDeveloperLogin={() => {
+              setIsAboutModalOpen(false);
+              if (isDeveloperLoggedIn) {
+                setIsDeveloperConsoleOpen(true);
+              } else {
+                setIsDeveloperLoginOpen(true);
+              }
+            }}
+          />
+        )}
 
-      {/* Digital Receipt Modal */}
-      <ReceiptModal
-        invoice={receiptInvoice}
-        onClose={() => setReceiptInvoice(null)}
-        settings={settings}
-        isSuperUser={effectiveIsSuperUser}
-        onMarkDisbursed={
-          appRole === 'admin' && isFeatureVisible('med_invoice_status')
-            ? (id) => guardFeature('med_invoice_status', () => handleUpdateStatus(id, 'disbursed'))
-            : undefined
-        }
-      />
+        {/* Digital Receipt Modal */}
+        {receiptInvoice && (
+          <ReceiptModal
+            invoice={receiptInvoice}
+            onClose={() => setReceiptInvoice(null)}
+            settings={settings}
+            isSuperUser={effectiveIsSuperUser}
+            onMarkDisbursed={
+              appRole === 'admin' && isFeatureVisible('med_invoice_status')
+                ? (id) => guardFeature('med_invoice_status', () => handleUpdateStatus(id, 'disbursed'))
+                : undefined
+            }
+          />
+        )}
 
-      {/* Cashback Disbursement Modal with Photo & E-Signature (Per Konsumen) */}
-      {(disbursingCustomer || disbursingInvoice) && (
-        <DisbursementModal
-          isOpen={Boolean(disbursingCustomer || disbursingInvoice)}
-          onClose={closeDisbursementModal}
-          customer={disbursingCustomer}
-          invoice={disbursingInvoice}
-          onConfirmCustomerDisbursement={handleConfirmCustomerDisbursement}
-          onConfirmInvoiceDisbursement={handleConfirmDisbursement}
-        />
-      )}
+        {/* Cashback Disbursement Modal with Photo & E-Signature (Per Konsumen) */}
+        {(disbursingCustomer || disbursingInvoice) && (
+          <DisbursementModal
+            isOpen={Boolean(disbursingCustomer || disbursingInvoice)}
+            onClose={closeDisbursementModal}
+            customer={disbursingCustomer}
+            invoice={disbursingInvoice}
+            onConfirmCustomerDisbursement={handleConfirmCustomerDisbursement}
+            onConfirmInvoiceDisbursement={handleConfirmDisbursement}
+          />
+        )}
 
-      {/* Notification Center Modal & Device Notification Controls */}
-      <NotificationCenterModal
-        isOpen={isNotificationModalOpen}
-        onClose={() => setIsNotificationModalOpen(false)}
-        notifications={notifications}
-        readIds={readNotificationIds}
-        currentDeviceId={currentDeviceId}
-        isCloudConnected={isFirebaseConnected}
-        notifSyncError={notifSyncError}
-        deviceNotifEnabled={deviceNotifEnabled}
-        devicePermission={devicePermission}
-        onEnableDeviceNotifications={handleEnableDeviceNotifications}
-        onToggleDeviceNotifEnabled={handleToggleDeviceNotifEnabled}
-        onTestDeviceNotification={async () => {
-          if (!guardFeature('med_device_os_notifications')) return;
-          const ok = await sendTestDeviceNotification();
-          showToast(
-            ok
-              ? 'Notifikasi uji coba dikirim ke sistem perangkat Anda.'
-              : 'Tidak dapat menampilkan popup perangkat pada jendela ini.'
-          );
-        }}
-        onMarkAsRead={handleMarkNotificationAsRead}
-        onMarkAllAsRead={handleMarkAllNotificationsAsRead}
-        onDeleteNotification={handleDeleteNotification}
-        onClearAllNotifications={handleClearAllNotifications}
-        onNavigateNotification={handleNavigateFromNotification}
-      />
+        {/* Notification Center Modal & Device Notification Controls */}
+        {isNotificationModalOpen && (
+          <NotificationCenterModal
+            isOpen={isNotificationModalOpen}
+            onClose={() => setIsNotificationModalOpen(false)}
+            notifications={notifications}
+            readIds={readNotificationIds}
+            currentDeviceId={currentDeviceId}
+            isCloudConnected={isFirebaseConnected}
+            notifSyncError={notifSyncError}
+            deviceNotifEnabled={deviceNotifEnabled}
+            devicePermission={devicePermission}
+            onEnableDeviceNotifications={handleEnableDeviceNotifications}
+            onToggleDeviceNotifEnabled={handleToggleDeviceNotifEnabled}
+            onTestDeviceNotification={async () => {
+              if (!guardFeature('med_device_os_notifications')) return;
+              const ok = await sendTestDeviceNotification();
+              showToast(
+                ok
+                  ? 'Notifikasi uji coba dikirim ke sistem perangkat Anda.'
+                  : 'Tidak dapat menampilkan popup perangkat pada jendela ini.'
+              );
+            }}
+            onMarkAsRead={handleMarkNotificationAsRead}
+            onMarkAllAsRead={handleMarkAllNotificationsAsRead}
+            onDeleteNotification={handleDeleteNotification}
+            onClearAllNotifications={handleClearAllNotifications}
+            onNavigateNotification={handleNavigateFromNotification}
+          />
+        )}
 
-      {/* Developer Login Modal & Premium Package Lock Modal */}
-      <DeveloperLoginModal
-        isOpen={isDeveloperLoginOpen}
-        onClose={() => setIsDeveloperLoginOpen(false)}
-        developerConfig={developerConfig}
-        canQuickAccessDeveloper={isOwnerVerified || serverAccessRole === 'developer'}
-        onSetupInitialPassword={handleSetupInitialDeveloperPassword}
-        onSuccessLogin={handleDeveloperSuccessLogin}
-      />
+        {/* Developer Login Modal & Premium Package Lock Modal */}
+        {isDeveloperLoginOpen && (
+          <DeveloperLoginModal
+            isOpen={isDeveloperLoginOpen}
+            onClose={() => setIsDeveloperLoginOpen(false)}
+            developerConfig={developerConfig}
+            canQuickAccessDeveloper={isOwnerVerified || serverAccessRole === 'developer'}
+            onSetupInitialPassword={handleSetupInitialDeveloperPassword}
+            onSuccessLogin={handleDeveloperSuccessLogin}
+          />
+        )}
 
-      <PremiumLockModal
-        isOpen={premiumModalState.isOpen}
-        onClose={() => setPremiumModalState({ isOpen: false, featureId: null })}
-        lockedFeatureId={premiumModalState.featureId}
-        developerConfig={developerConfig}
-        activeLicense={validActiveLicense}
-        currentDeviceId={currentDeviceId}
-        currentDeviceLabel={currentDeviceLabel}
-        purchaseRequests={purchaseRequests}
-        onSubmitPurchaseRequest={handleSubmitPurchaseRequest}
-        onRedeemCode={handleRedeemCode}
-        onDeactivateLicense={handleDeactivateLicense}
-      />
+        {premiumModalState.isOpen && (
+          <PremiumLockModal
+            isOpen={premiumModalState.isOpen}
+            onClose={() => setPremiumModalState({ isOpen: false, featureId: null })}
+            lockedFeatureId={premiumModalState.featureId}
+            developerConfig={developerConfig}
+            activeLicense={validActiveLicense}
+            currentDeviceId={currentDeviceId}
+            currentDeviceLabel={currentDeviceLabel}
+            purchaseRequests={purchaseRequests}
+            onSubmitPurchaseRequest={handleSubmitPurchaseRequest}
+            onRedeemCode={handleRedeemCode}
+            onDeactivateLicense={handleDeactivateLicense}
+          />
+        )}
+      </Suspense>
 
       {/* Real-time Connectivity Indicator */}
       <OfflineIndicator />

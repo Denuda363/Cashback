@@ -34,7 +34,7 @@ import {
   TransactionNotificationType,
 } from '../types/cashback';
 import { formatRupiah } from '../utils/cashbackCalculator';
-import { formatNotificationTime } from '../utils/notifications';
+import { formatNotificationTime, isDisbursementNotification } from '../utils/notifications';
 import { useFeatureGate } from '../context/FeatureGateContext';
 
 interface NotificationCenterModalProps {
@@ -198,17 +198,22 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
 
   const readSet = useMemo(() => new Set(readIds), [readIds]);
 
+  const disbursementNotifications = useMemo(
+    () => notifications.filter(isDisbursementNotification),
+    [notifications]
+  );
+
   const unreadCount = useMemo(
-    () => notifications.reduce((acc, n) => acc + (readSet.has(n.id) ? 0 : 1), 0),
-    [notifications, readSet]
+    () => disbursementNotifications.reduce((acc, n) => acc + (readSet.has(n.id) ? 0 : 1), 0),
+    [disbursementNotifications, readSet]
   );
 
   const visibleNotifications = useMemo(() => {
     if (filterMode === 'unread') {
-      return notifications.filter((n) => !readSet.has(n.id));
+      return disbursementNotifications.filter((n) => !readSet.has(n.id));
     }
-    return notifications;
-  }, [notifications, filterMode, readSet]);
+    return disbursementNotifications;
+  }, [disbursementNotifications, filterMode, readSet]);
 
   if (!isOpen) return null;
 
@@ -229,7 +234,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Pusat Notifikasi Transaksi"
+        aria-label="Notifikasi Pencairan Cashback"
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[calc(100vh-1rem)] sm:max-h-[calc(100vh-2rem)] animate-in fade-in slide-in-from-top-2 duration-200"
       >
@@ -244,7 +249,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold tracking-tight truncate">Notifikasi Transaksi</h2>
+                <h2 className="text-sm font-bold tracking-tight truncate">Notifikasi Pencairan Cashback</h2>
                 {unreadCount > 0 && (
                   <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded-full bg-rose-500 text-white">
                     {unreadCount} baru
@@ -323,7 +328,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                       </div>
                       <div className="text-[10px] text-slate-500 truncate">
                         {deviceNotifEnabled
-                          ? 'Alert muncul di layar HP/Desktop tiap ada transaksi'
+                          ? 'Alert muncul di layar HP/Desktop tiap ada pencairan cashback'
                           : 'Aktifkan untuk menerima popup sistem perangkat'}
                       </div>
                     </div>
@@ -363,7 +368,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                         Notifikasi Sistem Perangkat
                       </div>
                       <div className="text-[10px] text-slate-600 leading-tight">
-                        Izinkan agar transaksi baru muncul di notifikasi HP/Desktop Anda
+                        Izinkan agar pencairan cashback muncul di notifikasi HP/Desktop Anda
                       </div>
                     </div>
                   </div>
@@ -409,7 +414,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              Semua ({notifications.length})
+              Semua ({disbursementNotifications.length})
             </button>
             <button
               type="button"
@@ -437,7 +442,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
               </button>
             )}
 
-            {notifications.length > 0 && (
+            {disbursementNotifications.length > 0 && (
               confirmClearAll ? (
                 <div className="flex items-center gap-1">
                   <button
@@ -482,11 +487,11 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
               </div>
               <p className="text-sm font-bold text-slate-800">
                 {filterMode === 'unread'
-                  ? 'Semua notifikasi sudah dibaca'
-                  : 'Belum ada notifikasi transaksi'}
+                  ? 'Semua notifikasi pencairan sudah dibaca'
+                  : 'Belum ada notifikasi pencairan cashback'}
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                Setiap faktur baru, impor Excel, pencairan cashback, dan pengajuan pembatalan akan otomatis muncul di sini.
+                Setiap transaksi pencairan cashback konsumen akan otomatis muncul di sini.
               </p>
             </div>
           ) : (

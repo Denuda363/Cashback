@@ -1791,3 +1791,60 @@ div.fixed .rounded-2xl {
   margin: 10mm;
 }
 
+/* =========================================================================
+ * MOBILE & LOW-POWER DEVICE PERFORMANCE OPTIMIZATIONS
+ * Removes 300ms tap delay and relaxes heavy continuous ambient animations
+ * ========================================================================= */
+button,
+a,
+select,
+input[type="checkbox"],
+input[type="radio"] {
+  touch-action: manipulation;
+}
+
+@media (max-width: 768px) {
+  .animate-stage-3d-float,
+  .animate-3d-cube-float-1,
+  .animate-3d-cube-float-2,
+  .animate-3d-cube-float-3,
+  .animate-3d-light-sweep,
+  .animate-glass-orb-1,
+  .animate-glass-orb-2,
+  .animate-glass-orb-3,
+  .animate-glass-prism,
+  .animate-sidebar-edge-beam,
+  .animate-header-edge-beam,
+  .animate-sidebar-sheen,
+  .animate-glossy-sheen,
+  .animate-motion3d-sheen,
+  .animate-motion3d-spin-slow {
+    animation: none !important;
+    will-change: auto !important;
+  }
+
+  :root[data-theme="motion3d"] main .bg-slate-900.rounded-xl::after,
+  :root[data-theme="motion3d"] main .bg-slate-900.rounded-2xl::after {
+    animation: none !important;
+    display: none !important;
+  }
+
+  :root[data-theme="glass"] main .bg-white,
+  :root[data-theme="glass"] main .bg-white\/95,
+  :root[data-theme="glass"] main .bg-white\/90,
+  :root[data-theme="glass"] main .bg-white\/80,
+  :root[data-theme="motion3d"] main .bg-white.rounded-xl,
+  :root[data-theme="motion3d"] main .bg-white.rounded-2xl {
+    backdrop-filter: blur(8px) saturate(140%);
+    -webkit-backdrop-filter: blur(8px) saturate(140%);
+  }
+
+  .page-transition-forward,
+  .page-transition-backward {
+    animation-duration: 240ms;
+  }
+
+  main tbody tr {
+    animation: none !important;
+  }
+}

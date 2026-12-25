@@ -1,7 +1,33 @@
-import ExcelJS from 'exceljs';
-import { saveAs } from 'file-saver';
+import type ExcelJS from 'exceljs';
 import { CashbackSettings, CustomerMaster, CustomerSummary, Invoice, ClaimStatus, PayoutMethod } from '../types/cashback';
 import { getBenefitLabel } from './cashbackCalculator';
+
+let cachedExcelJS: typeof ExcelJS | null = null;
+async function loadExcelJS(): Promise<typeof ExcelJS> {
+  if (!cachedExcelJS) {
+    const mod = await import('exceljs');
+    const resolved = (mod as unknown as { default?: typeof ExcelJS }).default ?? mod;
+    cachedExcelJS = resolved as unknown as typeof ExcelJS;
+  }
+  return cachedExcelJS;
+}
+
+async function saveExcelBlob(blob: Blob, filename: string): Promise<void> {
+  const mod = await import('file-saver');
+  const saveFn = mod.saveAs || (mod.default as unknown as { saveAs?: typeof mod.saveAs })?.saveAs || mod.default;
+  if (typeof saveFn === 'function') {
+    (saveFn as (b: Blob, n: string) => void)(blob, filename);
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 const STATUS_LABELS: Record<string, string> = {
   pending: 'Menunggu Klaim',
@@ -384,7 +410,8 @@ export async function exportTandaTerimaFormat(
   settings: CashbackSettings,
   filenamePrefix = 'Rekap_Tanda_Terima_Cashback'
 ): Promise<void> {
-  const wb = new ExcelJS.Workbook();
+  const ExcelLib = await loadExcelJS();
+  const wb = new ExcelLib.Workbook();
   wb.creator = settings.storeName || 'CashbackPro';
   wb.created = new Date();
 
@@ -400,7 +427,7 @@ export async function exportTandaTerimaFormat(
   const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
   const filename = `${filenamePrefix}_${dateStr}.xlsx`;
 
-  saveAs(blob, filename);
+  await saveExcelBlob(blob, filename);
 }
 
 /**
@@ -414,7 +441,8 @@ export async function exportCashbackToExcel(
   filenamePrefix = 'Rekap_Cashback_Konsumen',
   masterCustomers?: CustomerMaster[]
 ): Promise<void> {
-  const wb = new ExcelJS.Workbook();
+  const ExcelLib = await loadExcelJS();
+  const wb = new ExcelLib.Workbook();
   wb.creator = settings.storeName || 'CashbackPro';
   wb.created = new Date();
 
@@ -1089,14 +1117,15 @@ export async function exportCashbackToExcel(
   const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
   const filename = `${filenamePrefix}_${dateStr}.xlsx`;
 
-  saveAs(blob, filename);
+  await saveExcelBlob(blob, filename);
 }
 
 /**
  * Export clean Excel Template for Importing Invoices
  */
 export async function exportInvoiceImportTemplate(): Promise<void> {
-  const wb = new ExcelJS.Workbook();
+  const ExcelLib = await loadExcelJS();
+  const wb = new ExcelLib.Workbook();
   wb.creator = 'CashbackPro';
   wb.lastModifiedBy = 'CashbackPro';
   wb.created = new Date();
@@ -1157,7 +1186,7 @@ export async function exportInvoiceImportTemplate(): Promise<void> {
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  saveAs(blob, 'Template_Import_Faktur_Cashback.xlsx');
+  await saveExcelBlob(blob, 'Template_Import_Faktur_Cashback.xlsx');
 }
 
 export interface ParsedImportInvoice {
@@ -1181,7 +1210,8 @@ export async function parseInvoicesFromExcel(file: File): Promise<ParsedImportIn
     throw new Error('Ukuran file Excel melebihi batas aman maksimal 10 MB.');
   }
   const arrayBuffer = await file.arrayBuffer();
-  const wb = new ExcelJS.Workbook();
+  const ExcelLib = await loadExcelJS();
+  const wb = new ExcelLib.Workbook();
   await wb.xlsx.load(arrayBuffer);
   const ws = wb.worksheets[0];
   if (!ws) throw new Error('File Excel tidak memiliki lembar kerja (worksheet).');
@@ -1309,7 +1339,8 @@ export interface ParsedImportCustomer {
  * Generates and downloads the official Master Customer Excel template
  */
 export async function exportCustomerImportTemplate(): Promise<void> {
-  const wb = new ExcelJS.Workbook();
+  const ExcelLib = await loadExcelJS();
+  const wb = new ExcelLib.Workbook();
   wb.creator = 'CashbackPro';
   wb.created = new Date();
 
@@ -1375,7 +1406,7 @@ export async function exportCustomerImportTemplate(): Promise<void> {
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  saveAs(blob, 'Template_Import_Master_Konsumen.xlsx');
+  await saveExcelBlob(blob, 'Template_Import_Master_Konsumen.xlsx');
 }
 
 /**
@@ -1386,7 +1417,8 @@ export async function parseCustomersFromExcel(file: File): Promise<ParsedImportC
     throw new Error('Ukuran file Excel melebihi batas aman maksimal 10 MB.');
   }
   const arrayBuffer = await file.arrayBuffer();
-  const wb = new ExcelJS.Workbook();
+  const ExcelLib = await loadExcelJS();
+  const wb = new ExcelLib.Workbook();
   await wb.xlsx.load(arrayBuffer);
   const ws = wb.worksheets[0];
   if (!ws) throw new Error('File Excel tidak memiliki lembar kerja (worksheet).');

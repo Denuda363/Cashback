@@ -37,8 +37,6 @@ import {
   Square,
   HelpCircle,
 } from 'lucide-react';
-import { jsPDF } from 'jspdf';
-import html2canvas from 'html2canvas-pro';
 import { CashbackSettings, CompanyProfile } from '../types/cashback';
 
 interface PrintableGuideBookModalProps {
@@ -249,6 +247,11 @@ export const PrintableGuideBookModal: React.FC<PrintableGuideBookModalProps> = (
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
       );
+
+      const [{ jsPDF }, { default: html2canvas }] = await Promise.all([
+        import('jspdf'),
+        import('html2canvas-pro'),
+      ]);
 
       const pdf = new jsPDF({
         orientation: 'portrait',

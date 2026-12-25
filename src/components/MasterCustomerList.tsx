@@ -64,7 +64,7 @@ export const MasterCustomerList: React.FC<MasterCustomerListProps> = ({
   const [txFilter, setTxFilter] = useState<'all' | 'with_tx' | 'no_tx'>('all');
   const [cityFilter, setCityFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'name_asc' | 'code_asc' | 'cashback_desc' | 'purchase_desc' | 'invoices_desc' | 'joined_desc'>('code_asc');
-  const [rowsPerPage, setRowsPerPage] = useState<number | 'all'>(10);
+  const [rowsPerPage, setRowsPerPage] = useState<number | 'all'>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [deletingCustomer, setDeletingCustomer] = useState<CustomerMaster | null>(null);
 

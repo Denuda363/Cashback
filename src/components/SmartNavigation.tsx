@@ -403,10 +403,10 @@ export const SmartNavigation: React.FC<SmartNavigationProps> = ({
           isLocked
             ? 'Pusat Notifikasi Real-Time (Fitur Premium)'
             : hasUnread
-              ? `${unreadNotificationsCount} notifikasi transaksi belum dibaca`
-              : 'Lihat semua notifikasi transaksi'
+              ? `${unreadNotificationsCount} notifikasi pencairan cashback belum dibaca`
+              : 'Lihat notifikasi pencairan cashback'
         }
-        aria-label="Notifikasi Transaksi"
+        aria-label="Notifikasi Pencairan Cashback"
         className={`relative flex items-center justify-center border rounded-xl active:scale-95 transition-all shrink-0 ${
           size === 'mobile' ? 'w-10 h-10' : 'w-9 h-9'
         } ${

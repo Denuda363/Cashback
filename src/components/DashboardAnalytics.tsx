@@ -562,7 +562,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
           <div className="space-y-2.5 sm:space-y-3">
             {top3Customers.map((cust, idx) => (
               <div
-                key={cust.customerCode || `${cust.customerName}_${idx}`}
+                key={`${cust.customerCode || 'nocode'}|${cust.customerName}|${idx}`}
                 className="flex items-center justify-between gap-2 p-2.5 sm:p-3 rounded-lg border border-slate-100 bg-slate-50/70 hover:bg-slate-50 hover:-translate-y-0.5 transition-all duration-200 animate-row-enter"
               >
                 <div className="flex items-center gap-2.5 min-w-0">

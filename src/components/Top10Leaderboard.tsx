@@ -456,7 +456,7 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
             </div>
           ) : (
             top10.map((cust, idx) => (
-              <div key={cust.customerCode || `${cust.customerName}_${idx}`} className="p-3.5 space-y-2.5">
+              <div key={`${cust.customerCode || 'nocode'}|${cust.customerName}|${idx}`} className="p-3.5 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <span
@@ -561,7 +561,7 @@ export const Top10Leaderboard: React.FC<Top10LeaderboardProps> = ({
 
                   return (
                     <tr 
-                      key={cust.customerCode || `${cust.customerName}_${idx}`}
+                      key={`${cust.customerCode || 'nocode'}|${cust.customerName}|${idx}`}
                       className="hover:bg-slate-50/80 transition-colors"
                     >
                       {/* Rank badge */}

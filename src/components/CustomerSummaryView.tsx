@@ -83,7 +83,7 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
     'rank_asc' | 'purchase_desc' | 'cashback_desc' | 'invoices_desc' | 'name_asc'
   >('rank_asc');
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
-  const [rowsPerPage, setRowsPerPage] = useState<number | 'all'>(10);
+  const [rowsPerPage, setRowsPerPage] = useState<number | 'all'>('all');
   const [currentPage, setCurrentPage] = useState(1);
   
   // Accordion state: set of expanded customer keys
@@ -272,11 +272,13 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
     };
   }, [filtered, rowsPerPage, safePage]);
 
-  // Helper key for customer identification (unique per consumer)
+  // Helper key for customer identification (unique per consumer even when customerCode collides)
   const getCustomerKey = (c: CustomerSummary, idx?: number) => {
-    if (c.customerCode) return `code:${c.customerCode}`;
     const cleanName = normalizeCustomerName(c.customerName);
-    if (cleanName) return `name:${cleanName}`;
+    const baseCode = (c.customerCode || '').trim();
+    if (baseCode && cleanName) return `code:${baseCode}|name:${cleanName}`;
+    if (baseCode) return `code:${baseCode}|idx:${idx ?? 0}`;
+    if (cleanName) return `name:${cleanName}|idx:${idx ?? 0}`;
     if (c.customerPhone) return `phone:${c.customerPhone}_${idx ?? 0}`;
     return `idx:${idx ?? 0}`;
   };
@@ -659,7 +661,7 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
 
               return (
                 <div 
-                  key={key}
+                  key={`${key}#${globalIdx}`}
                   className={`bg-white rounded-xl border shadow-2xs overflow-hidden transition-all ${
                     isExcluded 
                       ? 'border-rose-200 bg-rose-50/15' 
@@ -1162,7 +1164,7 @@ export const CustomerSummaryView: React.FC<CustomerSummaryViewProps> = ({
                     const isExcluded = Boolean(cust.isExcludedFromCashback);
 
                     return (
-                      <React.Fragment key={key}>
+                      <React.Fragment key={`${key}#${globalIdx}`}>
                         <tr className={`hover:bg-slate-50/70 transition-colors ${isExcluded ? 'bg-rose-50/20' : ''}`}>
                           <td className="py-3 px-3 text-center font-mono font-bold text-slate-600">
                             {globalIdx + 1}

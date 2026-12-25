@@ -70,7 +70,7 @@ export const CashbackDisbursementRecords: React.FC<CashbackDisbursementRecordsPr
   const { isVisible, isAllowed, isPremiumLocked, guardFeature, openPremiumModal } = useFeatureGate();
   const [filterMode, setFilterMode] = useState<'all' | 'disbursed' | 'undisbursed'>('undisbursed');
   const [search, setSearch] = useState('');
-  const [rowsPerPage, setRowsPerPage] = useState<number | 'all'>(10);
+  const [rowsPerPage, setRowsPerPage] = useState<number | 'all'>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [expandedCustomerKey, setExpandedCustomerKey] = useState<string | null>(null);
 
@@ -550,7 +550,7 @@ export const CashbackDisbursementRecords: React.FC<CashbackDisbursementRecordsPr
           ) : (
             paginatedCustomers.map((cust, idx) => {
               const globalIdx = startIndex + idx;
-              const uniqueKey = cust.customerCode || `${cust.customerName}_${globalIdx}`;
+              const uniqueKey = `${cust.customerCode || 'nocode'}|${cust.customerName}|${globalIdx}`;
               const isExpanded = expandedCustomerKey === uniqueKey;
               const isFullyDisbursed = cust.disbursedCashback >= cust.totalCashback && cust.totalCashback > 0;
               const isPartial = cust.disbursedCashback > 0 && !isFullyDisbursed;
@@ -951,7 +951,7 @@ export const CashbackDisbursementRecords: React.FC<CashbackDisbursementRecordsPr
               ) : (
                 paginatedCustomers.map((cust, idx) => {
                   const globalIdx = startIndex + idx;
-                  const uniqueKey = cust.customerCode || `${cust.customerName}_${globalIdx}`;
+                  const uniqueKey = `${cust.customerCode || 'nocode'}|${cust.customerName}|${globalIdx}`;
                   const isExpanded = expandedCustomerKey === uniqueKey;
                   const isFullyDisbursed = cust.disbursedCashback >= cust.totalCashback && cust.totalCashback > 0;
                   const isPartial = cust.disbursedCashback > 0 && !isFullyDisbursed;

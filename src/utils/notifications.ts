@@ -1,5 +1,22 @@
-import { DeviceNotificationPermissionStatus, TransactionNotification } from '../types/cashback';
+import {
+  DeviceNotificationPermissionStatus,
+  TransactionNotification,
+  TransactionNotificationType,
+} from '../types/cashback';
 import { loadDeviceNotifEnabled } from './storage';
+
+export const DISBURSEMENT_NOTIFICATION_TYPES: ReadonlySet<TransactionNotificationType> = new Set([
+  'disbursement_completed',
+]);
+
+/**
+ * Returns true only for cashback disbursement notifications.
+ */
+export function isDisbursementNotification(
+  notif: Pick<TransactionNotification, 'type'> | null | undefined
+): boolean {
+  return Boolean(notif && DISBURSEMENT_NOTIFICATION_TYPES.has(notif.type));
+}
 
 /**
  * Safely checks whether the Web Notification API exists in the current browser/PWA context.
@@ -59,7 +76,7 @@ export async function sendDeviceSystemNotification(
   if (getDeviceNotificationPermission() !== 'granted') return false;
   if (!options?.force && !loadDeviceNotifEnabled()) return false;
 
-  const title = notif.title || 'Notifikasi Transaksi CashbackPro';
+  const title = notif.title || 'Notifikasi Pencairan Cashback — CashbackPro';
   const body = notif.message || '';
   const notifOptions: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
     body,
@@ -121,7 +138,7 @@ export async function sendTestDeviceNotification(): Promise<boolean> {
     id: `test-notif-${Date.now()}`,
     type: 'disbursement_completed',
     title: 'Notifikasi Perangkat Aktif — CashbackPro',
-    message: 'Setiap faktur baru, pencairan cashback, dan pengajuan batal akan muncul langsung di perangkat Anda.',
+    message: 'Setiap pencairan cashback akan muncul langsung di perangkat Anda.',
     createdAt: new Date().toISOString(),
     targetTab: 'dashboard',
   };

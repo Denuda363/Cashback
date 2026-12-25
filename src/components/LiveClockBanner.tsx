@@ -74,7 +74,7 @@ export const LiveClockBanner: React.FC<LiveClockBannerProps> = ({
 
   useEffect(() => {
     let intervalId: number | undefined;
-    const alignDelay = Math.max(20, 1000 - (Date.now() % 1000));
+    let alignTimeout: number | undefined;
 
     const tick = () => {
       const current = new Date();
@@ -86,14 +86,43 @@ export const LiveClockBanner: React.FC<LiveClockBannerProps> = ({
       setNow(current);
     };
 
-    const alignTimeout = window.setTimeout(() => {
+    const stopTimers = () => {
+      if (alignTimeout !== undefined) {
+        window.clearTimeout(alignTimeout);
+        alignTimeout = undefined;
+      }
+      if (intervalId !== undefined) {
+        window.clearInterval(intervalId);
+        intervalId = undefined;
+      }
+    };
+
+    const startTimers = () => {
+      stopTimers();
+      if (document.hidden) return;
       tick();
-      intervalId = window.setInterval(tick, 1000);
-    }, alignDelay);
+      const alignDelay = Math.max(20, 1000 - (Date.now() % 1000));
+      alignTimeout = window.setTimeout(() => {
+        if (document.hidden) return;
+        tick();
+        intervalId = window.setInterval(tick, 1000);
+      }, alignDelay);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopTimers();
+      } else {
+        startTimers();
+      }
+    };
+
+    startTimers();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      window.clearTimeout(alignTimeout);
-      if (intervalId !== undefined) window.clearInterval(intervalId);
+      stopTimers();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
