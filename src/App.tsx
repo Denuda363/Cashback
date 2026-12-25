@@ -282,6 +282,10 @@ const TabLoadingFallback: React.FC = () => (
 );
 import { CheckCircle2, FileSpreadsheet, Upload, BookOpen, Info, Lock, Terminal, Crown, ShieldCheck } from 'lucide-react';
 import {
+  getActiveDatabaseProvider,
+  setActiveDatabaseProvider,
+  resolveGlobalDatabaseProvider,
+  subscribeGlobalDatabaseProvider,
   isFirestoreQuotaExhausted,
   testFirestoreConnection,
   ensureFirestoreTablesExist,
@@ -951,6 +955,18 @@ export default function App() {
     };
 
     const startSyncLifecycle = async () => {
+      // 1. Resolve global database provider FIRST so every device (including fresh browsers)
+      //    automatically uses the database selected on any other device.
+      const prevProvider = getActiveDatabaseProvider();
+      const resolvedProvider = await resolveGlobalDatabaseProvider();
+      if (!isMounted) return;
+
+      if (resolvedProvider !== prevProvider) {
+        showToastRef.current(
+          `Database otomatis disinkronkan ke ${resolvedProvider === 'supabase' ? 'Supabase PostgreSQL' : 'Firebase Firestore'}.`
+        );
+      }
+
       const connected = await testFirestoreConnection();
       if (!isMounted) return;
       setIsFirebaseConnected(connected);
@@ -985,6 +1001,30 @@ export default function App() {
 
     void startSyncLifecycle();
 
+    // Watch for cross-device database provider switches (auto-reloads cleanly when changed elsewhere)
+    const unsubGlobalProvider = subscribeGlobalDatabaseProvider((remoteProvider) => {
+      if (!isMounted) return;
+      const currentProvider = getActiveDatabaseProvider();
+      if (remoteProvider === currentProvider) return;
+
+      const cooldownKey = 'cashback_db_auto_switch_ts';
+      try {
+        const lastSwitch = Number(sessionStorage.getItem(cooldownKey) || '0');
+        if (Date.now() - lastSwitch < 5000) return;
+        sessionStorage.setItem(cooldownKey, String(Date.now()));
+      } catch {
+        // ignore storage errors
+      }
+
+      setActiveDatabaseProvider(remoteProvider);
+      showToastRef.current(
+        `Perangkat lain mengalihkan database ke ${remoteProvider === 'supabase' ? 'Supabase PostgreSQL' : 'Firebase Firestore'}. Memuat ulang...`
+      );
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 650);
+    });
+
     const handleOnline = () => {
       void testFirestoreConnection().then((ok) => {
         if (!isMounted) return;
@@ -1007,6 +1047,7 @@ export default function App() {
 
     return () => {
       isMounted = false;
+      unsubGlobalProvider();
       cleanups.forEach((fn) => fn());
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);

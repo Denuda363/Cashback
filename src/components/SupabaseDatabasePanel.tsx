@@ -16,6 +16,7 @@ import {
   migrateAllDataToSupabase,
   probeSupabaseStatus,
   setActiveDatabaseProvider,
+  switchGlobalDatabaseProvider,
   SUPABASE_PROJECT_ID,
 } from '../services/database';
 import type { SupabaseProbeResult } from '../services/supabase';
@@ -48,6 +49,7 @@ export const SupabaseDatabasePanel: React.FC<SupabaseDatabasePanelProps> = ({
   const [probe, setProbe] = useState<SupabaseProbeResult | null>(null);
   const [copiedSql, setCopiedSql] = useState(false);
   const [isMigrating, setIsMigrating] = useState(false);
+  const [isSwitching, setIsSwitching] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const supabaseCfg = getSupabaseConfig();
@@ -142,17 +144,31 @@ export const SupabaseDatabasePanel: React.FC<SupabaseDatabasePanelProps> = ({
     }
   };
 
-  const handleSwitchProvider = (next: DatabaseProvider) => {
-    if (next === activeProvider) return;
-    setActiveDatabaseProvider(next);
-    setActiveProvider(next);
-    setFeedback({
-      type: 'ok',
-      text: `Database utama diubah ke ${next === 'supabase' ? 'Supabase PostgreSQL' : 'Firebase Firestore'}. Memuat ulang...`,
-    });
-    window.setTimeout(() => {
-      window.location.reload();
-    }, 500);
+  const handleSwitchProvider = async (next: DatabaseProvider) => {
+    if (next === activeProvider || isSwitching) return;
+    setIsSwitching(true);
+    setFeedback(null);
+    try {
+      setActiveDatabaseProvider(next);
+      setActiveProvider(next);
+      const syncRes = await switchGlobalDatabaseProvider(next);
+      if (syncRes.syncedGlobally) {
+        setFeedback({
+          type: 'ok',
+          text: `Database utama diubah ke ${next === 'supabase' ? 'Supabase PostgreSQL' : 'Firebase Firestore'} untuk semua perangkat. Memuat ulang...`,
+        });
+      } else {
+        setFeedback({
+          type: 'err',
+          text: `Aktif di perangkat ini (${next === 'supabase' ? 'Supabase' : 'Firebase'}), tetapi gagal menyiarkan ke perangkat lain: ${syncRes.errorMessage || 'Periksa koneksi Supabase'}. Memuat ulang...`,
+        });
+      }
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 650);
+    } finally {
+      setIsSwitching(false);
+    }
   };
 
   return (
@@ -189,8 +205,9 @@ export const SupabaseDatabasePanel: React.FC<SupabaseDatabasePanelProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <button
           type="button"
-          onClick={() => handleSwitchProvider('supabase')}
-          className={`p-3 rounded-xl border text-left transition-all ${
+          onClick={() => void handleSwitchProvider('supabase')}
+          disabled={isSwitching}
+          className={`p-3 rounded-xl border text-left transition-all disabled:opacity-60 ${
             activeProvider === 'supabase'
               ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
               : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
@@ -205,14 +222,15 @@ export const SupabaseDatabasePanel: React.FC<SupabaseDatabasePanelProps> = ({
               activeProvider === 'supabase' ? 'text-emerald-50' : 'text-slate-500'
             }`}
           >
-            Cepat, kuota lega, cocok untuk banyak pengguna &amp; data besar.
+            Otomatis sinkron ke semua perangkat. Cepat &amp; kuota lega untuk banyak pengguna.
           </p>
         </button>
 
         <button
           type="button"
-          onClick={() => handleSwitchProvider('firebase')}
-          className={`p-3 rounded-xl border text-left transition-all ${
+          onClick={() => void handleSwitchProvider('firebase')}
+          disabled={isSwitching}
+          className={`p-3 rounded-xl border text-left transition-all disabled:opacity-60 ${
             activeProvider === 'firebase'
               ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
               : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
@@ -227,7 +245,7 @@ export const SupabaseDatabasePanel: React.FC<SupabaseDatabasePanelProps> = ({
               activeProvider === 'firebase' ? 'text-slate-300' : 'text-slate-500'
             }`}
           >
-            Database utama bawaan dengan cache offline multi-tab.
+            Database bawaan dengan cache offline multi-tab.
           </p>
         </button>
       </div>

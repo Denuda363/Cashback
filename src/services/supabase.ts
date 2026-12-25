@@ -222,6 +222,175 @@ export async function testSupabaseConnection(): Promise<boolean> {
   }
 }
 
+export interface GlobalDatabaseProviderState {
+  provider: 'firebase' | 'supabase';
+  updatedAt: string;
+}
+
+async function mergeSystemInfoInSupabase(patch: Record<string, unknown>): Promise<void> {
+  const client = getSupabaseClient();
+  let prevData: Record<string, unknown> = {};
+  try {
+    const { data: existing } = await client
+      .from('system_info')
+      .select('data')
+      .eq('id', SYSTEM_INFO_ROW_ID)
+      .maybeSingle();
+    if (existing?.data && typeof existing.data === 'object') {
+      prevData = existing.data as Record<string, unknown>;
+    }
+  } catch {
+    // ignore read failure; proceed with patch upsert
+  }
+  const { error } = await client.from('system_info').upsert(
+    {
+      id: SYSTEM_INFO_ROW_ID,
+      data: stripUndefined({
+        ...prevData,
+        ...patch,
+      }),
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'id' }
+  );
+  if (error) throw error;
+}
+
+function parseProviderFromSystemInfo(
+  rawData: Record<string, unknown> | null | undefined,
+  rowUpdatedAt?: string
+): GlobalDatabaseProviderState | null {
+  if (!rawData || typeof rawData !== 'object') return null;
+  const active = rawData.activeProvider;
+  if (active === 'supabase' || active === 'firebase') {
+    return {
+      provider: active,
+      updatedAt:
+        typeof rawData.providerUpdatedAt === 'string' && rawData.providerUpdatedAt
+          ? rawData.providerUpdatedAt
+          : rowUpdatedAt || '',
+    };
+  }
+  // Backward compatibility: if database was already restored/migrated to Supabase and active
+  if (rawData.provider === 'supabase' && rawData.status === 'active') {
+    return {
+      provider: 'supabase',
+      updatedAt:
+        typeof rawData.lastRestoredAt === 'string' && rawData.lastRestoredAt
+          ? rawData.lastRestoredAt
+          : rowUpdatedAt || '',
+    };
+  }
+  return null;
+}
+
+export async function readGlobalDatabaseProviderFromSupabase(): Promise<GlobalDatabaseProviderState | null> {
+  try {
+    const { data, error } = await getSupabaseClient()
+      .from('system_info')
+      .select('data, updated_at')
+      .eq('id', SYSTEM_INFO_ROW_ID)
+      .maybeSingle();
+    if (error || !data) return null;
+    return parseProviderFromSystemInfo(
+      data.data as Record<string, unknown> | undefined,
+      typeof data.updated_at === 'string' ? data.updated_at : undefined
+    );
+  } catch {
+    return null;
+  }
+}
+
+export async function writeGlobalDatabaseProviderToSupabase(
+  provider: 'firebase' | 'supabase'
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  try {
+    await mergeSystemInfoInSupabase({
+      activeProvider: provider,
+      providerUpdatedAt: new Date().toISOString(),
+    });
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: formatSupabaseActionError(
+        err,
+        'Gagal menyimpan pilihan database global ke Supabase.'
+      ).message,
+    };
+  }
+}
+
+export function subscribeGlobalDatabaseProviderFromSupabase(
+  onChange: (state: GlobalDatabaseProviderState) => void
+): () => void {
+  const client = getSupabaseClient();
+  let stopped = false;
+
+  const checkLatest = async () => {
+    if (stopped) return;
+    const latest = await readGlobalDatabaseProviderFromSupabase();
+    if (!stopped && latest) {
+      onChange(latest);
+    }
+  };
+
+  // Realtime push (instant when system_info is in supabase_realtime publication)
+  const channel: RealtimeChannel = client
+    .channel(`rt_global_db_provider_${Math.random().toString(36).slice(2, 8)}`)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'system_info',
+        filter: `id=eq.${SYSTEM_INFO_ROW_ID}`,
+      },
+      (payload) => {
+        if (stopped) return;
+        const row = payload.new as { data?: Record<string, unknown>; updated_at?: string } | undefined;
+        const parsed = parseProviderFromSystemInfo(row?.data, row?.updated_at);
+        if (parsed) {
+          onChange(parsed);
+        } else {
+          void checkLatest();
+        }
+      }
+    )
+    .subscribe();
+
+  // Lightweight fallback check on focus/visibility and every 15s while visible
+  const handleVisibleOrFocus = () => {
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+      void checkLatest();
+    }
+  };
+  const intervalId = window.setInterval(() => {
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+      void checkLatest();
+    }
+  }, 15000);
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', handleVisibleOrFocus);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibleOrFocus);
+  }
+
+  return () => {
+    stopped = true;
+    window.clearInterval(intervalId);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', handleVisibleOrFocus);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibleOrFocus);
+    }
+    void client.removeChannel(channel);
+  };
+}
+
 export async function ensureSupabaseTablesReady(
   _initialInvoices: Invoice[],
   _initialCustomers: CustomerMaster[],
@@ -1164,23 +1333,16 @@ export async function forceSyncAllToSupabase(
   await saveSettingsToSupabase(settings);
   if (customers.length > 0) await batchUpdateCustomersInSupabase(customers);
   if (invoices.length > 0) await batchUpdateInvoicesInSupabase(invoices);
-  await getSupabaseClient().from('system_info').upsert(
-    {
-      id: SYSTEM_INFO_ROW_ID,
-      data: stripUndefined({
-        appName: 'CashbackPro Rekapitulasi',
-        version: '2.0',
-        provider: 'supabase',
-        status: 'active',
-        isInitialized: true,
-        lastSyncAt: new Date().toISOString(),
-        totalInvoicesInCloud: invoices.length,
-        totalCustomersInCloud: customers.length,
-      }),
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'id' }
-  );
+  await mergeSystemInfoInSupabase({
+    appName: 'CashbackPro Rekapitulasi',
+    version: '2.0',
+    provider: 'supabase',
+    status: 'active',
+    isInitialized: true,
+    lastSyncAt: new Date().toISOString(),
+    totalInvoicesInCloud: invoices.length,
+    totalCustomersInCloud: customers.length,
+  });
   return { invoicesCount: invoices.length, customersCount: customers.length };
 }
 
@@ -1276,23 +1438,16 @@ export async function migrateAllDataToSupabase(payload: {
     );
   }
 
-  await getSupabaseClient().from('system_info').upsert(
-    {
-      id: SYSTEM_INFO_ROW_ID,
-      data: stripUndefined({
-        appName: 'CashbackPro Rekapitulasi',
-        version: '2.0',
-        provider: 'supabase',
-        status: 'active',
-        isInitialized: true,
-        lastMigratedAt: new Date().toISOString(),
-        totalInvoicesInCloud: payload.invoices.length,
-        totalCustomersInCloud: payload.customers.length,
-      }),
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'id' }
-  );
+  await mergeSystemInfoInSupabase({
+    appName: 'CashbackPro Rekapitulasi',
+    version: '2.0',
+    provider: 'supabase',
+    status: 'active',
+    isInitialized: true,
+    lastMigratedAt: new Date().toISOString(),
+    totalInvoicesInCloud: payload.invoices.length,
+    totalCustomersInCloud: payload.customers.length,
+  });
 
   return {
     invoicesCount: payload.invoices.length,
@@ -1312,20 +1467,13 @@ export async function deleteAllDataFromSupabase(): Promise<{
   const deletedCancelRequests = await deleteAllCancelRequestsFromSupabase();
   await deleteAllNotificationsFromSupabase().catch(() => 0);
 
-  await getSupabaseClient().from('system_info').upsert(
-    {
-      id: SYSTEM_INFO_ROW_ID,
-      data: stripUndefined({
-        lastWipedAt: new Date().toISOString(),
-        provider: 'supabase',
-        status: 'wiped',
-        totalInvoices: 0,
-        totalCustomers: 0,
-      }),
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'id' }
-  );
+  await mergeSystemInfoInSupabase({
+    lastWipedAt: new Date().toISOString(),
+    provider: 'supabase',
+    status: 'wiped',
+    totalInvoices: 0,
+    totalCustomers: 0,
+  });
 
   return { deletedInvoices, deletedCustomers, deletedCancelRequests };
 }
@@ -1358,22 +1506,14 @@ export async function restoreBackupToSupabase(
     await pruneRowsNotInIds('customers', new Set(customers.map((c) => c.id)));
     await pruneRowsNotInIds('invoices', new Set(invoices.map((i) => i.id)));
 
-    const { error: sysErr } = await getSupabaseClient().from('system_info').upsert(
-      {
-        id: SYSTEM_INFO_ROW_ID,
-        data: stripUndefined({
-          appName: 'CashbackPro Rekapitulasi',
-          provider: 'supabase',
-          lastRestoredAt: new Date().toISOString(),
-          totalInvoices: invoices.length,
-          totalCustomers: customers.length,
-          status: 'active',
-        }),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'id' }
-    );
-    if (sysErr) throw sysErr;
+    await mergeSystemInfoInSupabase({
+      appName: 'CashbackPro Rekapitulasi',
+      provider: 'supabase',
+      lastRestoredAt: new Date().toISOString(),
+      totalInvoices: invoices.length,
+      totalCustomers: customers.length,
+      status: 'active',
+    });
   } catch (err) {
     throw formatSupabaseActionError(err, 'Gagal memulihkan data backup ke Supabase.');
   }

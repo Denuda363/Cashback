@@ -63,6 +63,34 @@ export function isFirestoreQuotaExhausted(): boolean {
   return isUsingSupabase() ? false : fb.isFirestoreQuotaExhausted();
 }
 
+export async function resolveGlobalDatabaseProvider(): Promise<DatabaseProvider> {
+  const remote = await sb.readGlobalDatabaseProviderFromSupabase();
+  if (remote) {
+    setActiveDatabaseProvider(remote.provider);
+    return remote.provider;
+  }
+  return getActiveDatabaseProvider();
+}
+
+export async function switchGlobalDatabaseProvider(
+  provider: DatabaseProvider
+): Promise<{ syncedGlobally: boolean; errorMessage?: string }> {
+  setActiveDatabaseProvider(provider);
+  const res = await sb.writeGlobalDatabaseProviderToSupabase(provider);
+  return {
+    syncedGlobally: res.ok,
+    errorMessage: res.errorMessage,
+  };
+}
+
+export function subscribeGlobalDatabaseProvider(
+  onRemoteChange: (provider: DatabaseProvider) => void
+): () => void {
+  return sb.subscribeGlobalDatabaseProviderFromSupabase((state) => {
+    onRemoteChange(state.provider);
+  });
+}
+
 export function testFirestoreConnection(): Promise<boolean> {
   return isUsingSupabase() ? sb.testSupabaseConnection() : fb.testFirestoreConnection();
 }

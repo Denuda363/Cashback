@@ -151,6 +151,7 @@ declare
     'invoices',
     'customers',
     'settings',
+    'system_info',
     'cancel_requests',
     'notifications',
     'developer_config',
